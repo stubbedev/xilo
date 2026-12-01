@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=v4.3.2
+version=v4.3.5
 
 die() {
 	echo "install-tailwind: $*" >&2
@@ -31,12 +31,12 @@ Darwin) asset=tailwindcss-macos-$arch ;;
 esac
 
 case "$asset" in
-tailwindcss-linux-x64) want=5036c4fb4328e0bcdbb6065c70d8ac9452e0d4c947113a788a8f94fd390425c1 ;;
-tailwindcss-linux-x64-musl) want=ae828e9e989ecbddb2bef856af8b0308ba162583b4922b3a065b5e26f86b0691 ;;
-tailwindcss-linux-arm64) want=394ddccc2402cfa3abd97dfba56f3587781a3d6e6ce66e65ceada14beb7664b8 ;;
-tailwindcss-linux-arm64-musl) want=24a0dd39cbbced9d94f6313a747cc29ab2523a6a7b69204f2151e0af6aad6eef ;;
-tailwindcss-macos-x64) want=cef8f110471e889c3c4409055cf8aff33076f58a081867b0dfc6534b290bfbb0 ;;
-tailwindcss-macos-arm64) want=b800b0659dc64b9f03ede5660244d9415d777d5739ae2889280877ca37be742a ;;
+tailwindcss-linux-x64) want=e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc ;;
+tailwindcss-linux-x64-musl) want=bb050edd13f15006d872a9bb1772b908618a8df6806d30bf095cba26a09e640b ;;
+tailwindcss-linux-arm64) want=ffcd0d21dbd7c605dc12743ff0c0b47debc963c86b399674084c1c8f2c96ecad ;;
+tailwindcss-linux-arm64-musl) want=564dad3028c029b0c69042c66a7a79873ed7289b73fcb7b37973fbf79cb9a32f ;;
+tailwindcss-macos-x64) want=a63702686a3ed048b3135d84a73be49ea9d47f880c9b20e54b3ef60934ad8cdf ;;
+tailwindcss-macos-arm64) want=f3f4f5d1727e2b693b8f1c9a1492b5dd87008c86ea286bee1589cb458e6235fc ;;
 *) die "no pinned checksum for $asset" ;;
 esac
 url=https://github.com/tailwindlabs/tailwindcss/releases/download/$version/$asset

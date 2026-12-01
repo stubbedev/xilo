@@ -71,8 +71,7 @@ services:
       - -c
       - |
         cp -r /src /build && cd /build &&
-        wget -qO /usr/local/bin/tailwindcss https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.2/tailwindcss-linux-x64 &&
-        chmod +x /usr/local/bin/tailwindcss &&
+        ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss &&
         sh scripts/build-css.sh &&
         go tool templ generate &&
         exec go run -race ./cmd/xilo serve --config /xilo.yaml
