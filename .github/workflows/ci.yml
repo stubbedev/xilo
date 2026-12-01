@@ -195,7 +195,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: x
         ports: ["5432:5432"]
@@ -261,7 +261,7 @@ jobs:
             -v /tmp/garage/garage.toml:/etc/garage.toml:ro \
             -v /tmp/garage/meta:/var/lib/garage/meta \
             -v /tmp/garage/data:/var/lib/garage/data \
-            dxflrs/garage:v2.4.1 /garage server
+            dxflrs/garage:v2.6.0 /garage server
           # A node holds no share of the ring until a layout is applied, and
           # every S3 call before that fails with "no available nodes".
           node=""

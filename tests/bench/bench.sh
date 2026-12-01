@@ -244,7 +244,7 @@ pull_bench() { # pull_bench <target> <container> <cache-url> [host:ip]
   local sampler=$!
   docker run --rm --network host --user 0:0 ${hostarg[@]+"${hostarg[@]}"} \
     -v "$PWD/$BENCH_DIR":/bench -v "$WORK":/work \
-    grafana/k6:0.57.0 run -q --summary-export="/work/$name-pull.json" \
+    grafana/k6:2.4.0 run -q --summary-export="/work/$name-pull.json" \
     -e "BASE_URL=$url" -e HASHES=/work/hashes.txt /bench/pull.js > "$WORK/$name-k6.log" 2>&1
   local rc=$?
   kill $sampler 2>/dev/null
@@ -591,13 +591,13 @@ bind_addr = "[::]:3902"
 root_domain = ".web.garage.localhost"
 index = "index.html"
 EOF
-  docker pull -q dxflrs/garage:v2.4.1 >/dev/null 2>&1
+  docker pull -q dxflrs/garage:v2.6.0 >/dev/null 2>&1
   docker run -d --name bench-garage \
     -p "127.0.0.1:$GARAGE_PORT:3900" -p "127.0.0.1:$GARAGE_WEB_PORT:3902" \
     -v "$WORK/garage/garage.toml":/etc/garage.toml:ro \
     -v "$WORK/garage/meta":/var/lib/garage/meta \
     -v "$WORK/garage/data":/var/lib/garage/data \
-    dxflrs/garage:v2.4.1 /garage server >/dev/null
+    dxflrs/garage:v2.6.0 /garage server >/dev/null
   local g=(docker exec bench-garage /garage)
   # A fresh node holds no data until a layout assigns it a share of the ring,
   # and every S3 call before that fails with "no available nodes".
@@ -670,7 +670,7 @@ narinfo-cache-negative-ttl = 0"
   # here too.
   put garage stored_bytes "$(size_bytes "$WORK/garage")"
   put garage storage_kind cache
-  put garage image_bytes "$(image_bytes dxflrs/garage:v2.4.1)"
+  put garage image_bytes "$(image_bytes dxflrs/garage:v2.6.0)"
   # Same caveat as the s3 target: these are `nix copy`'s compressed NARs.
   put garage nar_comparable false
   put garage status ok

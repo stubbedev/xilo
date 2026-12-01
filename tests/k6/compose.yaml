@@ -22,7 +22,7 @@ services:
       - ./${XILO_E2E_CONFIG:-server-perf.yaml}:/xilo.yaml:ro
 
   k6:
-    image: grafana/k6:0.57.0
+    image: grafana/k6:2.4.0
     user: "0:0" # the named volume is root-owned; throwaway container anyway
     volumes:
       - .:/scripts
@@ -91,7 +91,7 @@ services:
 
   k6-race:
     profiles: [race]
-    image: grafana/k6:0.57.0
+    image: grafana/k6:2.4.0
     user: "0:0"
     volumes:
       - .:/scripts

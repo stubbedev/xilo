@@ -32,7 +32,7 @@ RUN apk add --no-cache bash curl libstdc++ libgcc \
 RUN go tool templ generate
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /xilo ./cmd/xilo
 
-FROM gcr.io/distroless/static-debian12
+FROM gcr.io/distroless/static-debian13
 COPY --from=build /xilo /xilo
 # Defaults: config at /xilo.yaml (mount to override), data + local storage at
 # /data (declare as a volume), listen on 8080.
