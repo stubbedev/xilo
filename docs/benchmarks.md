@@ -13,7 +13,7 @@ those is not a measurement.
 ## Against other Nix caches
 
 <!-- perfchart:compare -->
-Same machine, same closure (93 paths, 646 MB of NAR), same load script. GitHub ubuntu-latest runner, 2 cores, 2026-11-30.
+Same machine, same closure (93 paths, 646 MB of NAR), same load script. GitHub ubuntu-latest runner, 2 cores, 2026-12-01.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="perf/compare-dark.svg">
@@ -29,14 +29,14 @@ Stored on disk: a host store keeps the closure unpacked, a cache stores it compr
 
 | Measure | xilo | attic | harmonia | nix-serve-ng | Garage + nix copy |
 |---|--:|--:|--:|--:|--:|
-| narinfo throughput (requests/s, higher is better) | **7,085/s** | 1,441/s | 4,941/s | 2,008/s | 2,859/s |
-| NAR pull throughput (MB/s, higher is better) | **879 MB/s** | 96 MB/s | 860 MB/s | 19 MB/s | — |
-| Memory under pull load (peak RAM in use, lower is better) | 91 MiB | 223 MiB | 23 MiB | 36 MiB | **19 MiB** |
-| CPU per MB/s served (% of a core per MB/s, lower is better) | **0.19** | 1.56 | 0.23 | 5.81 | — |
-| Cold push of the closure (seconds, lower is better) | **4.8 s** | 8.1 s | — | — | 76.7 s |
+| narinfo throughput (requests/s, higher is better) | **10,813/s** | 1,499/s | 6,905/s | 2,796/s | 4,010/s |
+| NAR pull throughput (MB/s, higher is better) | 1083 MB/s | 125 MB/s | **1173 MB/s** | 14 MB/s | — |
+| Memory under pull load (peak RAM in use, lower is better) | 96 MiB | 188 MiB | 23 MiB | 24 MiB | **22 MiB** |
+| CPU per MB/s served (% of a core per MB/s, lower is better) | **0.16** | 1.23 | 0.17 | 7.29 | — |
+| Cold push of the closure (seconds, lower is better) | **3.3 s** | 6.8 s | — | — | 84.4 s |
 | Repeat push of the closure (seconds, lower is better) | **0.1 s** | 0.5 s | — | — | **0.1 s** |
-| Stored on disk (bytes for this closure) | 225 MB | 212 MB | 654 MB | 654 MB | 157 MB |
-| Image or closure to deploy (bytes, lower is better) | **11 MB** | 87 MB | 78 MB | 220 MB | 28 MB |
+| Stored on disk (bytes for this closure) | 226 MB | 212 MB | 655 MB | 655 MB | 157 MB |
+| Image or closure to deploy (bytes, lower is better) | **12 MB** | 87 MB | 78 MB | 219 MB | 28 MB |
 
 Bold is the best value of a measure that has a better direction; — is a target that does not do that thing.
 
