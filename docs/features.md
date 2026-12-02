@@ -18,10 +18,17 @@
   stream.
 - Responses carry `ETag` and `immutable`, so a CDN or proxy in front can cache
   them indefinitely.
-- A path whose chunks are incomplete fails with an error rather than a
-  truncated `200`. A chunk that cannot be read answers `500` if nothing has
-  been sent yet, and otherwise aborts the connection mid-body on every
-  encoding, so no client or proxy is handed a finished, truncated NAR.
+- A path whose chunks are incomplete is a miss, never a truncated `200`: the
+  bytes behind every chunk are confirmed before the status line is written, so
+  the client gets a `404` it rebuilds the path from instead of a transport
+  error that fails the build and an `immutable` response that a proxy caches
+  for a year. The same holds for a chunk row whose blob is gone. A chunk that
+  disappears between that check and the stream (it takes a concurrent write to
+  the store) still aborts the connection mid-body on every encoding, so no
+  client or proxy is handed a finished, truncated NAR.
+- A push that references chunks the store has lost drops the rows that claim
+  they are present, drops the broken path, and answers `409` with the hashes:
+  the retry re-uploads them, where before the state was permanent.
 - Per-cache substituter priority and public/private visibility.
 
 ### Push client

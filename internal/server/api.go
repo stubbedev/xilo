@@ -286,14 +286,18 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Skip a chunk already recorded (row+blob present) — idempotent, saves the
-	// compress+write. Checking the DB row (not just the blob) keeps them
-	// consistent. Re-stamp created: this client will rely on the chunk staying.
+	// Skip a chunk already recorded — idempotent, saves the compress+write.
+	// Re-stamp created: this client will rely on the chunk staying. The blob is
+	// confirmed too, because a row whose bytes are gone (a sweep that raced it,
+	// disk damage, an operator) would otherwise answer "have it" forever and
+	// the chunk would never be uploaded again.
 	if s.db.HasChunk(c.Storage, want) {
-		_ = s.db.TouchChunks(c.Storage, []string{want}, timeNow())
-		s.metrics.chunksDedup.Add(1)
-		w.WriteHeader(http.StatusOK)
-		return
+		if intact, err := s.stOf(c.Storage).Has(r.Context(), storage.ChunkKey(want)); err == nil && intact {
+			_ = s.db.TouchChunks(c.Storage, []string{want}, timeNow())
+			s.metrics.chunksDedup.Add(1)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 	}
 
 	// Bound concurrent encode+store to cap memory — acquired AFTER the body
@@ -401,21 +405,38 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 		// A chunk list already proven to hash to this NarHash on this backend
 		// cannot stop hashing to it, so the re-read is skippable — but the
 		// blobs behind it can still go missing, and the reassembly stream is
-		// what would have noticed. Confirm they exist (metadata only, no bytes)
-		// and fall through to the full check if anything is gone.
+		// what would have noticed. Confirm the bytes are there instead, and
+		// answer the push with what is not rather than a flat rejection.
 		vk := verifyKey(c.Storage, narHash, req.Chunks)
-		verified := false
 		if s.vfCache.has(vk) {
-			if err := s.blobsPresent(r.Context(), c.Storage, req.Chunks); err == nil {
-				verified = true
+			lost, err := s.lostChunks(r.Context(), c.Storage, req.Chunks)
+			switch {
+			case err != nil:
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			case len(lost) > 0:
+				s.rejectLostChunks(w, c, req.StorePath, lost)
+				return
+			default:
 				s.metrics.verifySkipped.Add(1)
 			}
-		}
-		if !verified {
-			if err := s.verifyReassembly(r, c.Storage, req.Chunks, narHash, req.NarSize); err != nil {
+		} else if err := s.verifyReassembly(r, c.Storage, req.Chunks, narHash, req.NarSize); err != nil {
+			// A reassembly failure that names lost chunks is not a bad request:
+			// the bytes vanished under a row that told this client they were
+			// here. Repairing that state is the only way its retry can succeed.
+			lost, lerr := s.lostChunks(r.Context(), c.Storage, req.Chunks)
+			switch {
+			case lerr != nil:
+				http.Error(w, lerr.Error(), http.StatusInternalServerError)
+				return
+			case len(lost) > 0:
+				s.rejectLostChunks(w, c, req.StorePath, lost)
+				return
+			default:
 				http.Error(w, "upload verification failed: "+err.Error(), http.StatusBadRequest)
 				return
 			}
+		} else {
 			s.vfCache.add(vk)
 		}
 	}
@@ -436,28 +457,28 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// blobsPresent checks that every referenced chunk still has bytes behind it,
+// blobsMissing names the chunks whose bytes are no longer behind their row,
 // without reading them: on S3 that is a HEAD per chunk instead of downloading
-// the whole NAR again. Used on a verify-cache hit, where the arithmetic is known
-// good and only "did a blob disappear" is left to establish.
-func (s *Server) blobsPresent(ctx context.Context, storageName string, chunkHashes []string) error {
-	refs, err := s.db.ChunkKeys(ctx, storageName, chunkHashes)
-	if err != nil {
-		return err
+// the whole NAR again.
+func (s *Server) blobsMissing(ctx context.Context, refs []store.ChunkRef) ([]string, error) {
+	if len(refs) == 0 {
+		return nil, nil
 	}
-	// A NAR can reference the same chunk many times; check each key once.
+	// A NAR can reference the same chunk many times; probe each key once.
 	keys := make([]string, 0, len(refs))
-	seen := make(map[string]bool, len(refs))
+	hash := make(map[string]string, len(refs))
 	for _, ref := range refs {
-		if !seen[ref.Key] {
-			seen[ref.Key] = true
+		if _, seen := hash[ref.Key]; !seen {
+			hash[ref.Key] = ref.Hash
 			keys = append(keys, ref.Key)
 		}
 	}
+	storageName := refs[0].Storage
 	st := s.stOf(storageName)
 	sem := make(chan struct{}, s.readAhead(storageName).depth)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	gone := make(map[string]bool, len(keys))
 	var firstErr error
 	for _, key := range keys {
 		mu.Lock()
@@ -472,22 +493,76 @@ func (s *Server) blobsPresent(ctx context.Context, storageName string, chunkHash
 			defer wg.Done()
 			defer func() { <-sem }()
 			ok, err := st.Has(ctx, key)
-			if err == nil && ok {
-				return
-			}
 			mu.Lock()
-			if firstErr == nil {
-				if err != nil {
-					firstErr = err
-				} else {
-					firstErr = fmt.Errorf("chunk blob missing: %s", key)
-				}
+			defer mu.Unlock()
+			switch {
+			case err != nil && firstErr == nil:
+				firstErr = err
+			case err == nil && !ok:
+				gone[key] = true
 			}
-			mu.Unlock()
 		}(key)
 	}
 	wg.Wait()
-	return firstErr
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	out := make([]string, 0, len(gone))
+	for _, key := range keys {
+		if gone[key] {
+			out = append(out, hash[key])
+		}
+	}
+	return out, nil
+}
+
+// lostChunks returns the hashes the store can no longer serve: no chunk row, or
+// a row whose blob is gone. Deduplicated, in the caller's order.
+func (s *Server) lostChunks(ctx context.Context, storageName string, hashes []string) ([]string, error) {
+	missing, err := s.db.MissingChunks(ctx, storageName, hashes)
+	if err != nil {
+		return nil, err
+	}
+	var gone []string
+	if rest := present(hashes, missing); len(rest) > 0 {
+		refs, err := s.db.ChunkKeys(ctx, storageName, rest)
+		if err != nil {
+			return nil, err
+		}
+		if gone, err = s.blobsMissing(ctx, refs); err != nil {
+			return nil, err
+		}
+	}
+	lost := make([]string, 0, len(missing)+len(gone))
+	seen := make(map[string]bool, len(missing)+len(gone))
+	for _, list := range [][]string{missing, gone} {
+		for _, h := range list {
+			if !seen[h] {
+				seen[h] = true
+				lost = append(lost, h)
+			}
+		}
+	}
+	return lost, nil
+}
+
+// rejectLostChunks answers a push that referenced chunk data the store has
+// lost. The rows go with it, exactly as `xilo fsck --repair` drops them: left
+// in place they tell every later pusher the chunk is here, so the broken state
+// is never repaired. The path row goes too, so no narinfo outlives the bytes it
+// advertises. 409 names the hashes to send again, which is the retry the push
+// client already knows how to make.
+func (s *Server) rejectLostChunks(w http.ResponseWriter, c *store.Cache, storePath string, lost []string) {
+	log.Printf("put path %s: %d referenced chunks have no bytes; dropping them so a re-push heals", storePath, len(lost))
+	if err := s.db.DeleteChunkRows(c.Storage, lost); err != nil {
+		http.Error(w, "drop lost chunks: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.db.DeletePath(c.ID, narinfo.StoreHash(storePath)); err != nil {
+		http.Error(w, "drop broken path: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONStatus(w, http.StatusConflict, api.MissingResp{Missing: lost[:min(len(lost), 1000)]})
 }
 
 // verifyReassembly streams the referenced chunks through sha256 (fetched with

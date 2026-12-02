@@ -96,16 +96,17 @@ func TestNarServeAfterStorageLoss(t *testing.T) {
 			resp.Body.Close()
 		}
 	}
-	// registering another path over the same (now blobless) chunk fails
-	// reassembly verification cleanly.
+	// registering another path over the same (now blobless) chunk answers 409
+	// with the hashes to re-send, after dropping the rows that told the pusher
+	// the bytes were here.
 	data := []byte("bytes that will vanish")
 	ch, narHash, narSize := fakeNar(data)
 	pr, _ := json.Marshal(map[string]any{
 		"storePath": "/nix/store/" + h32b + "-again", "narHash": narHash,
 		"narSize": narSize, "chunks": []string{ch},
 	})
-	if r := put(t, ts, "/c/default/c/api/path", pr, ""); r.StatusCode != http.StatusBadRequest {
-		t.Errorf("put path over lost blob → %d want 400", r.StatusCode)
+	if r := put(t, ts, "/c/default/c/api/path", pr, ""); r.StatusCode != http.StatusConflict {
+		t.Errorf("put path over lost blob → %d want 409", r.StatusCode)
 	}
 
 	// still healthy afterwards
@@ -439,7 +440,11 @@ func TestStartGCSweepsAtStartup(t *testing.T) {
 	}
 }
 
-func TestNarChunkLossFailsInsteadOfTruncating(t *testing.T) {
+// A NAR with a hole in its chunk list is answered as a miss before the first
+// byte, whatever the encoding and wherever the hole is: nix retries anything
+// else as a transport failure, and an immutable 200 that stops mid-stream is
+// cached by every proxy in front of the cache.
+func TestNarChunkLossIsAMissBeforeTheFirstByte(t *testing.T) {
 	s, db, ts := newTestServerCfg(t, nil)
 	db.CreateCache("default", "c", true, 40)
 	rng := rand.New(rand.NewPCG(5, 6))
@@ -462,26 +467,26 @@ func TestNarChunkLossFailsInsteadOfTruncating(t *testing.T) {
 
 	served := httptest.NewServer(s.middleware(s.Handler()))
 	t.Cleanup(served.Close)
+	holes := map[string]string{"first chunk": h32, "last chunk": h32b}
 	for _, enc := range []string{"identity", "zstd", "gzip"} {
-		resp := rawGet(t, served, "/c/default/c/nar/"+h32+".nar", enc, "")
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusInternalServerError {
-			t.Errorf("%s: first chunk lost → %d, want 500", enc, resp.StatusCode)
-		}
-		for _, k := range []string{"Content-Encoding", "ETag", "Cache-Control"} {
-			if v := resp.Header.Get(k); v != "" {
-				t.Errorf("%s: error response carries %s: %q", enc, k, v)
+		for name, hash := range holes {
+			resp := rawGet(t, served, "/c/default/c/nar/"+hash+".nar", enc, "")
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Errorf("%s: %s lost → %d, want 404 before the first byte", enc, name, resp.StatusCode)
 			}
-		}
-
-		resp = rawGet(t, served, "/c/default/c/nar/"+h32b+".nar", enc, "")
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s: last chunk lost → %d before streaming, want 200 then an aborted body", enc, resp.StatusCode)
-		}
-		if err == nil {
-			t.Errorf("%s: last chunk lost, yet the body ended cleanly after %d bytes", enc, len(body))
+			for _, k := range []string{"Content-Encoding", "ETag", "Cache-Control"} {
+				if v := resp.Header.Get(k); v != "" {
+					t.Errorf("%s: %s: miss carries %s: %q", enc, name, k, v)
+				}
+			}
+			if err != nil {
+				t.Errorf("%s: %s: miss body was cut off: %v", enc, name, err)
+			}
+			if len(body) >= 1<<20 {
+				t.Errorf("%s: %s: miss carried %d bytes of NAR", enc, name, len(body))
+			}
 		}
 	}
 }

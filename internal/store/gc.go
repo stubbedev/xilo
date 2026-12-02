@@ -19,7 +19,9 @@ import (
 // same transaction, so a push that just re-stamped the chunk wins the race.
 // Once the row is gone the chunk is invisible to dedup — a concurrent push
 // re-uploads it — and the worst crash outcome is an orphaned blob (leaked,
-// never a registered path pointing at missing data).
+// never a registered path pointing at missing data). The blobs whose rows came
+// back in the meantime are spared, because the pusher that put them there found
+// the row gone and wrote the bytes the sweep is about to look at.
 func (db *DB) GC(ctx context.Context, st storage.Storage, storageName string, graceCutoff int64) (deleted int, freed int64, err error) {
 	live, err := db.LiveChunkSet(storageName)
 	if err != nil {
@@ -48,14 +50,26 @@ func (db *DB) GC(ctx context.Context, st storage.Storage, storageName string, gr
 		if len(gone) == 0 {
 			continue
 		}
-		keys := make([]string, len(gone))
-		for j, h := range gone {
-			keys[j] = byHash[h].Key
+		back, err := db.chunkRowsBack(storageName, gone)
+		if err != nil {
+			return deleted, freed, err
+		}
+		keys := make([]string, 0, len(gone))
+		swept := make([]string, 0, len(gone))
+		for _, h := range gone {
+			if back[h] {
+				continue
+			}
+			keys = append(keys, byHash[h].Key)
+			swept = append(swept, h)
+		}
+		if len(keys) == 0 {
+			continue
 		}
 		if err := deleteBlobs(ctx, st, keys); err != nil {
 			return deleted, freed, err
 		}
-		for _, h := range gone {
+		for _, h := range swept {
 			freed += byHash[h].CSize
 			deleted++
 		}
@@ -78,6 +92,19 @@ func deleteBlobs(ctx context.Context, st storage.Storage, keys []string) error {
 		}
 	}
 	return nil
+}
+
+// chunkRowsBack reports which of hashes have a chunk row again — a pusher that
+// found the row already gone and re-uploaded the chunk into the same key while
+// this sweep was running. Only the absence of the row, not the age of the
+// candidate, is what matters here: the bytes at that key are now the pusher's.
+func (db *DB) chunkRowsBack(storageName string, hashes []string) (map[string]bool, error) {
+	back := map[string]bool{}
+	err := db.eachBatch(hashes, func(batch []string) error {
+		q := `SELECT hash FROM chunks WHERE storage=? AND hash IN (` + placeholders(len(batch)) + `)`
+		return db.scanSetInto(context.Background(), back, q, append([]any{storageName}, toArgs(batch)...)...)
+	})
+	return back, err
 }
 
 // ChunkRef is a stored chunk's identity for GC.

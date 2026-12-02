@@ -249,12 +249,17 @@ func (db *DB) DeleteCache(id int64) error {
 
 // PutChunk records a stored chunk (uncompressed + compressed sizes) in a
 // named storage backend. Idempotent; a re-upload re-stamps created so the GC
-// grace window restarts.
+// grace window restarts, and carries the fresh sizes, because the bytes now at
+// the key are the frame that upload wrote (a client may compress the same chunk
+// at a different level) and the zstd transfer path sums csize for its
+// Content-Length.
 func (db *DB) PutChunk(storage, hash string, size, csize int64, storageKey string, now int64) error {
 	return db.write(func(tx *sql.Tx) error {
 		_, err := tx.Exec(
 			`INSERT INTO chunks (storage,hash,size,csize,storage_key,created) VALUES (?,?,?,?,?,?)
-			 ON CONFLICT(storage,hash) DO UPDATE SET created=excluded.created`,
+			 ON CONFLICT(storage,hash) DO UPDATE SET
+			   size=excluded.size, csize=excluded.csize,
+			   storage_key=excluded.storage_key, created=excluded.created`,
 			storage, hash, size, csize, storageKey, now)
 		return err
 	})
@@ -423,6 +428,15 @@ func (db *DB) PutPath(cacheID int64, storeHash string, p *Path) error {
 			   refs=excluded.refs, chunks=excluded.chunks, accessed=excluded.accessed`,
 			cacheID, storeHash, p.StorePath, p.NarHash, int64(p.NarSize), p.Deriver,
 			strings.Join(p.Refs, "\n"), strings.Join(p.Chunks, "\n"), time.Now().Unix())
+		return err
+	})
+}
+
+// DeletePath removes one path row. Used when the store finds the chunk data
+// behind a registered path is gone: a narinfo must not outlive its bytes.
+func (db *DB) DeletePath(cacheID int64, storeHash string) error {
+	return db.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM paths WHERE cache_id=? AND store_hash=?`, cacheID, storeHash)
 		return err
 	})
 }

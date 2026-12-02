@@ -124,7 +124,10 @@ func (s *Server) renderNarinfo(c *store.Cache, storeHash string, p *store.PathMe
 	return ent
 }
 
-var errIncompletePath = errors.New("chunks missing for")
+// errIncompletePath marks a registered path whose chunk data is gone. It is a
+// miss (404), not a server error: the client rebuilds the path, where a 200
+// that dies mid-stream fails it with no way back.
+var errIncompletePath = errors.New("chunk data missing for")
 
 func (s *Server) sendFrames(w io.Writer, files storage.FileOpener, refs []store.ChunkRef) error {
 	for _, ref := range refs {
@@ -174,6 +177,19 @@ func (s *Server) narPlan(ctx context.Context, c *store.Cache, storeHash string) 
 		if err != nil {
 			return nil, fmt.Errorf("chunks of %s: %w", p.StorePath, err)
 		}
+		// The status line is written before the first byte, so the bytes have
+		// to be confirmed here: a path whose chunk data is gone is a miss the
+		// client rebuilds, never a 200 with the full Content-Length that stops
+		// mid-stream, which poisons every proxy in front of the cache for a
+		// year. A failed probe caches nothing, so a broken path re-probes until
+		// it is repaired or dropped.
+		gone, err := s.blobsMissing(ctx, chunks)
+		if err != nil {
+			return nil, fmt.Errorf("check chunk data of %s: %w", p.StorePath, err)
+		}
+		if len(gone) > 0 {
+			return nil, fmt.Errorf("%w: %d chunks of %s: %v", errIncompletePath, len(gone), p.StorePath, gone[:min(len(gone), 8)])
+		}
 		return &narPlan{narHash: p.NarHash, narSize: p.NarSize, chunks: chunks}, nil
 	})
 }
@@ -188,7 +204,16 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	}
 	storeHash := strings.TrimSuffix(r.PathValue("id"), ".nar")
 	p, err := s.narPlan(r.Context(), c, storeHash)
-	if errors.Is(err, store.ErrNotFound) && !errors.Is(err, errIncompletePath) {
+	if errors.Is(err, errIncompletePath) {
+		// Nothing can serve this path any more, so stop advertising it: the
+		// narinfo reads as a miss on the next request and the client rebuilds
+		// or substitutes the path, instead of being promised a NAR that 404s
+		// after the narinfo said it was here.
+		s.dropPath(c.ID, storeHash, err)
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -303,6 +328,15 @@ func (b *narBody) fail(r *http.Request, err error) {
 		h.Del(k)
 	}
 	http.Error(b, "nar unavailable", http.StatusInternalServerError)
+}
+
+// dropPath removes a path row the store can no longer serve, so its narinfo
+// stops advertising bytes that are gone.
+func (s *Server) dropPath(cacheID int64, storeHash string, cause error) {
+	log.Printf("nar %s: %v; dropping the path so it reads as a miss", storeHash, cause)
+	if err := s.db.DeletePath(cacheID, storeHash); err != nil {
+		log.Printf("drop path %s: %v", storeHash, err)
+	}
 }
 
 // touchKey is the touched map's key. A struct, not a "<cacheID>/<hash>"
