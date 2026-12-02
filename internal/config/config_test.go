@@ -371,6 +371,22 @@ func TestFreeFloorForms(t *testing.T) {
 	}
 }
 
+func TestFsckPolicyParses(t *testing.T) {
+	p, err := Fsck{Interval: "24h", Content: true, Repair: true}.Policy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Interval != 24*time.Hour || !p.Content || !p.Repair {
+		t.Fatalf("parsed %+v", p)
+	}
+	if off, err := (Fsck{}).Policy(); err != nil || off.Interval != 0 {
+		t.Fatalf("unset fsck block parsed to %+v, %v", off, err)
+	}
+	if _, err := (Fsck{Interval: "soon"}).Policy(); err == nil {
+		t.Fatal("a bad fsck.interval parsed")
+	}
+}
+
 func TestLoadRefusesABadGCField(t *testing.T) {
 	for field, val := range map[string]string{"grace": "banana", "retention": "-1h", "interval": "soon", "audit_retention": "1y", "min_free": "half"} {
 		path := filepath.Join(t.TempDir(), "xilo.yaml")

@@ -58,6 +58,9 @@ Keys worth knowing beyond that:
 | `security.allow_open_bootstrap` | `false` | anonymous push until the first token exists |
 | `trusted_proxy_hops` | `0` | proxy hops trusted for the client IP |
 | `database.salt` | empty | encrypts signing keys and TOTP secrets at rest; must never change once set |
+| `fsck.interval` | off | background check of every chunk row against its blob; empty disables it |
+| `fsck.content` | `false` | re-hash every blob instead of only confirming it exists (reads the whole store) |
+| `fsck.repair` | `false` | drop confirmed-bad chunks and their paths so a re-push restores them |
 
 ### Environment variables
 

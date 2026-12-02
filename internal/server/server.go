@@ -65,10 +65,16 @@ type Server struct {
 	gcDone sync.WaitGroup
 	// gcPolicy is the gc block, parsed once in New.
 	gcPolicy config.GCPolicy
+	// fsckPolicy is the fsck block, parsed once in New.
+	fsckPolicy config.FsckPolicy
 }
 
 func New(cfg *config.Config, db *store.DB, sts map[string]storage.Storage) (*Server, error) {
 	gcPolicy, err := cfg.GC.Policy()
+	if err != nil {
+		return nil, err
+	}
+	fsckPolicy, err := cfg.Fsck.Policy()
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +112,7 @@ func New(cfg *config.Config, db *store.DB, sts map[string]storage.Storage) (*Ser
 		vfCache:     newVerifyCache(8192), // 32B keys ⇒ well under 1MB
 		webAuthn:    newWebAuthn(cfg),
 		gcPolicy:    gcPolicy,
+		fsckPolicy:  fsckPolicy,
 	}
 	s.restoreCounters()
 	return s, nil
@@ -181,6 +188,7 @@ func (s *Server) RunContext(ctx context.Context) error {
 	defer func() { stopBG(); s.gcDone.Wait() }()
 	defer reqLog.flush()
 	s.startGC(ctx)
+	s.startFsck(ctx)
 	s.startAuditPrune(ctx)
 	s.startStatusSampler(ctx)
 

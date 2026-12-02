@@ -2,14 +2,12 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/spf13/cobra"
 
+	"github.com/stubbedev/xilo/internal/fsck"
 	"github.com/stubbedev/xilo/internal/storage"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -25,7 +23,8 @@ func fsckCmd() *cobra.Command {
 			"breaks every NAR that references it. --content re-hashes every blob\n" +
 			"(slow, reads all data); the default checks existence only.\n" +
 			"--repair drops bad chunk rows and the paths referencing them, so the\n" +
-			"next push re-uploads the data.",
+			"next push re-uploads the data.\n\n" +
+			"The server runs the same check on its own schedule once fsck.interval is set.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, db, err := openDB()
@@ -47,101 +46,32 @@ func fsckCmd() *cobra.Command {
 
 func runFsck(ctx context.Context, cmd *cobra.Command, db *store.DB, sts map[string]storage.Storage, content, repair bool) error {
 	out := cmd.OutOrStdout()
-	var dec *zstd.Decoder
-	if content {
-		var err error
-		if dec, err = zstd.NewReader(nil); err != nil {
-			return err
-		}
-		defer dec.Close()
-	}
-
-	// badKeys collects "storage/hash" keys; badByStorage feeds per-backend
-	// row repair.
-	var badKeys []string
-	badByStorage := map[string][]string{}
-	total := 0
-	for name, st := range sts {
-		chunks, err := db.AllChunks(name)
-		if err != nil {
-			return err
-		}
-		total += len(chunks)
-		for _, c := range chunks {
-			ok, err := st.Has(ctx, c.Key)
-			if err != nil {
-				return fmt.Errorf("stat %s: %w", c.Key, err)
+	res, err := fsck.Run(ctx, db, sts, fsck.Sweep{
+		Content: content,
+		Repair:  repair,
+		Workers: 4,
+		Progress: func(b fsck.Bad) {
+			if errors.Is(b.Cause, fsck.ErrMissing) {
+				fmt.Fprintf(out, "MISSING BLOB %s (%s in %s)\n", b.Hash, b.Key, b.Storage)
+				return
 			}
-			if !ok {
-				fmt.Fprintf(out, "MISSING BLOB %s (%s in %s)\n", c.Hash, c.Key, name)
-				badKeys = append(badKeys, name+"/"+c.Hash)
-				badByStorage[name] = append(badByStorage[name], c.Hash)
-				continue
-			}
-			if content {
-				if err := verifyChunkContent(ctx, st, dec, c); err != nil {
-					fmt.Fprintf(out, "CORRUPT BLOB %s: %v\n", c.Hash, err)
-					badKeys = append(badKeys, name+"/"+c.Hash)
-					badByStorage[name] = append(badByStorage[name], c.Hash)
-				}
-			}
-		}
-	}
-
-	// Paths whose chunk list references a bad or absent chunk row.
-	danglers, err := db.PathsWithMissingChunks(badKeys)
+			fmt.Fprintf(out, "CORRUPT BLOB %s: %v\n", b.Hash, b.Cause)
+		},
+	})
 	if err != nil {
 		return err
 	}
-	for _, p := range danglers {
+	for _, p := range res.Broken {
 		fmt.Fprintf(out, "BROKEN PATH %s (references missing/corrupt chunks)\n", p.StorePath)
 	}
-
-	if len(badKeys) == 0 && len(danglers) == 0 {
-		fmt.Fprintf(out, "fsck: %d chunks OK, all path references intact\n", total)
+	switch {
+	case len(res.Bad) == 0 && len(res.Broken) == 0:
+		fmt.Fprintf(out, "fsck: %d chunks OK, all path references intact\n", res.Checked)
+		return nil
+	case !res.Repaired:
+		return fmt.Errorf("fsck: %d bad chunks, %d broken paths (run with --repair to heal)", len(res.Bad), len(res.Broken))
+	default:
+		fmt.Fprintf(out, "fsck: repaired — dropped %d chunk rows and %d paths (re-push to restore)\n", len(res.Bad), len(res.Broken))
 		return nil
 	}
-	if !repair {
-		return fmt.Errorf("fsck: %d bad chunks, %d broken paths (run with --repair to heal)", len(badKeys), len(danglers))
-	}
-
-	// Heal: drop broken paths first (nothing may reference the rows we are
-	// about to delete), then the bad chunk rows. The next push re-uploads both.
-	ids := make([]int64, len(danglers))
-	for i, p := range danglers {
-		ids[i] = p.ID
-	}
-	if err := db.DeletePaths(ids); err != nil {
-		return err
-	}
-	for name, hashes := range badByStorage {
-		if err := db.DeleteChunkRows(name, hashes); err != nil {
-			return err
-		}
-	}
-	fmt.Fprintf(out, "fsck: repaired — dropped %d chunk rows and %d paths (re-push to restore)\n", len(badKeys), len(danglers))
-	return nil
-}
-
-// verifyChunkContent decompresses a blob and checks it hashes to the row's
-// content address (chunk hashes are sha256 hex of the raw bytes).
-func verifyChunkContent(ctx context.Context, st storage.Storage, dec *zstd.Decoder, c store.ChunkRef) error {
-	rc, err := st.Get(ctx, c.Key)
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	compressed, err := io.ReadAll(rc)
-	if err != nil {
-		return err
-	}
-	raw, err := dec.DecodeAll(compressed, nil)
-	if err != nil {
-		return fmt.Errorf("zstd: %w", err)
-	}
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != c.Hash {
-		return fmt.Errorf("content hash %s", got[:12])
-	}
-	return nil
 }

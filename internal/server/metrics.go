@@ -65,6 +65,10 @@ type metrics struct {
 	pushDurNs atomic.Int64 // summed push-request wall time
 	// openConns is a gauge, not a counter: never persisted, so not in defs().
 	openConns atomic.Int64
+	// fsckBad is the last consistency pass's bad chunk + broken path count.
+	// A gauge: it describes the store now, and a pass that finds nothing
+	// resets it to zero.
+	fsckBad atomic.Int64
 }
 
 // trackConn is the listener's ConnState hook. Every open connection holds a
@@ -162,6 +166,7 @@ func (m *metrics) gauges() []struct {
 		{"go_sys_bytes", "total bytes obtained from the OS", int64(ms.Sys)},
 		{"go_gc_cycles_total", "completed GC cycles", int64(ms.NumGC)},
 		{"xilo_http_connections_open", "client connections currently open, idle keep-alive ones included", m.openConns.Load()},
+		{"xilo_fsck_bad_chunks", "bad chunks and broken paths the last background fsck pass found", m.fsckBad.Load()},
 	}
 }
 

@@ -47,6 +47,14 @@ xilo fsck --content   # re-hash every blob (reads all data)
 xilo fsck --repair    # drop bad rows and broken paths; the next push re-uploads them
 ```
 
+The server runs the same check on its own schedule when `fsck.interval` is set,
+paced in batches so it yields to traffic, and reports what it finds in the log
+and on the `xilo_fsck_bad_chunks` metric. It is off by default because a pass
+costs one `stat` (local) or one `HEAD` (S3) per stored chunk, and `fsck.content`
+reads every byte. `fsck.repair` only ever acts on a confirmed absence or
+corruption — an unreachable backend aborts the pass instead of condemning rows —
+which is what makes it safe to leave running unattended.
+
 ## Backups
 
 All state is one SQLite file plus the chunk directory under `data_dir` (local

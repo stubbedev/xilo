@@ -92,6 +92,8 @@ type Config struct {
 	Compression Compression `yaml:"compression" json:"compression"`
 	// Background garbage collection.
 	GC GC `yaml:"gc" json:"gc"`
+	// Background consistency check of chunk rows against stored bytes.
+	Fsck Fsck `yaml:"fsck" json:"fsck"`
 	// Recommended parallel uploads advertised to push clients. 0 = auto
 	// (number of CPUs). Clients use this unless overridden with --jobs.
 	Parallelism int `yaml:"parallelism" json:"parallelism"`
@@ -254,6 +256,38 @@ type GC struct {
 	// backend until enough is reclaimable, then sweeps their chunks.
 	// Empty/"0" disables it.
 	MinFree string `yaml:"min_free" json:"min_free"`
+}
+
+// Fsck configures the background pass that verifies chunk rows against the
+// bytes behind them. Off by default: the check costs one stat (local) or one
+// HEAD (S3) per stored chunk, and reading every byte with Content enabled costs
+// the whole store.
+type Fsck struct {
+	// How often to run the pass. Empty/"0" (default) never runs it.
+	Interval string `yaml:"interval" json:"interval"`
+	// Re-hash every blob, not only confirm it exists. Catches corruption an
+	// existence check cannot see; reads every byte of every backend.
+	Content bool `yaml:"content" json:"content"`
+	// Drop the rows of confirmed-bad chunks and the paths referencing them, so
+	// a re-push restores them. Only a confirmed absence or corruption counts:
+	// an unreachable backend aborts the pass instead.
+	Repair bool `yaml:"repair" json:"repair"`
+}
+
+// FsckPolicy is the fsck block parsed, validated once when the config loads.
+type FsckPolicy struct {
+	Interval time.Duration
+	Content  bool
+	Repair   bool
+}
+
+// Policy parses the fsck block. Empty or "0" disables the interval.
+func (f Fsck) Policy() (FsckPolicy, error) {
+	interval, err := parseDuration(f.Interval)
+	if err != nil {
+		return FsckPolicy{}, fmt.Errorf("fsck.interval: %w", err)
+	}
+	return FsckPolicy{Interval: interval, Content: f.Content, Repair: f.Repair}, nil
 }
 
 // GCPolicy is the gc block parsed: every duration and the free-space floor,
@@ -577,6 +611,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("durability %q invalid (want normal|full)", c.Durability)
 	}
 	if _, err := c.GC.Policy(); err != nil {
+		return err
+	}
+	if _, err := c.Fsck.Policy(); err != nil {
 		return err
 	}
 	return nil

@@ -326,6 +326,30 @@
       ],
       "description": "Background garbage collection."
     },
+    "fsck": {
+      "properties": {
+        "interval": {
+          "type": "string",
+          "description": "How often to run the pass. Empty/\"0\" (default) never runs it."
+        },
+        "content": {
+          "type": "boolean",
+          "description": "Re-hash every blob, not only confirm it exists. Catches corruption an\nexistence check cannot see; reads every byte of every backend."
+        },
+        "repair": {
+          "type": "boolean",
+          "description": "Drop the rows of confirmed-bad chunks and the paths referencing them, so\na re-push restores them. Only a confirmed absence or corruption counts:\nan unreachable backend aborts the pass instead."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "interval",
+        "content",
+        "repair"
+      ],
+      "description": "Background consistency check of chunk rows against stored bytes."
+    },
     "parallelism": {
       "type": "integer",
       "description": "Recommended parallel uploads advertised to push clients. 0 = auto\n(number of CPUs). Clients use this unless overridden with --jobs."
@@ -408,6 +432,7 @@
     "chunking",
     "compression",
     "gc",
+    "fsck",
     "parallelism",
     "upstream_keys",
     "trusted_proxy_hops",
