@@ -13,7 +13,7 @@ those is not a measurement.
 ## Against other Nix caches
 
 <!-- perfchart:compare -->
-Same machine, same closure (93 paths, 646 MB of NAR), same load script. GitHub ubuntu-latest runner, 2 cores, 2026-12-01.
+Same machine, same closure (93 paths, 646 MB of NAR), same load script. GitHub ubuntu-latest runner, 2 cores, 2026-12-07.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="perf/compare-dark.svg">
@@ -29,12 +29,12 @@ Stored on disk: a host store keeps the closure unpacked, a cache stores it compr
 
 | Measure | xilo | attic | harmonia | nix-serve-ng | Garage + nix copy |
 |---|--:|--:|--:|--:|--:|
-| narinfo throughput (requests/s, higher is better) | **10,813/s** | 1,499/s | 6,905/s | 2,796/s | 4,010/s |
-| NAR pull throughput (MB/s, higher is better) | 1083 MB/s | 125 MB/s | **1173 MB/s** | 14 MB/s | — |
-| Memory under pull load (peak RAM in use, lower is better) | 96 MiB | 188 MiB | 23 MiB | 24 MiB | **22 MiB** |
-| CPU per MB/s served (% of a core per MB/s, lower is better) | **0.16** | 1.23 | 0.17 | 7.29 | — |
-| Cold push of the closure (seconds, lower is better) | **3.3 s** | 6.8 s | — | — | 84.4 s |
-| Repeat push of the closure (seconds, lower is better) | **0.1 s** | 0.5 s | — | — | **0.1 s** |
+| narinfo throughput (requests/s, higher is better) | **4,793/s** | 1,043/s | 3,649/s | 1,275/s | 2,319/s |
+| NAR pull throughput (MB/s, higher is better) | 649 MB/s | 65 MB/s | **665 MB/s** | 9 MB/s | — |
+| Memory under pull load (peak RAM in use, lower is better) | 94 MiB | 153 MiB | **23 MiB** | 24 MiB | **23 MiB** |
+| CPU per MB/s served (% of a core per MB/s, lower is better) | **0.25** | 2.46 | 0.29 | 12.5 | — |
+| Cold push of the closure (seconds, lower is better) | **4.2 s** | 9.5 s | — | — | 98.5 s |
+| Repeat push of the closure (seconds, lower is better) | **0.1 s** | 0.8 s | — | — | **0.1 s** |
 | Stored on disk (bytes for this closure) | 226 MB | 212 MB | 655 MB | 655 MB | 157 MB |
 | Image or closure to deploy (bytes, lower is better) | **12 MB** | 87 MB | 78 MB | 219 MB | 28 MB |
 
