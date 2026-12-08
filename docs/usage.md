@@ -78,7 +78,7 @@ It installs the CLI, saves the login and adds the cache as a substituter, so
 everything after it pulls what earlier runs cached. Given a token, it also
 starts the store watcher, and its post step, which runs when the job ends,
 stops the watcher, waits until every path the job built is pushed, and fails
-the job if one was not. Put it right after the Nix installer, before anything
+the job if one was not. Put it after the Nix installer and before anything
 builds:
 
 ```yaml
@@ -88,6 +88,25 @@ builds:
     url: https://cache.example.com
     cache: myteam/mycache
     token: ${{ secrets.XILO_TOKEN }} # a push token from the dashboard
+- run: nix build
+```
+
+Post steps run in reverse order, so an action that collects garbage in its
+post step, such as `nix-community/cache-nix-action` with a store size limit,
+must come before xilo. Placed after it, its collection runs first and deletes
+paths the watcher has not pushed yet, and the post step fails naming them.
+
+```yaml
+- uses: DeterminateSystems/nix-installer-action@main
+- uses: nix-community/cache-nix-action@v7
+  with:
+    primary-key: nix-${{ runner.os }}-${{ hashFiles('**/flake.lock') }}
+    gc-max-store-size-linux: 5G
+- uses: stubbedev/xilo@v2
+  with:
+    url: https://cache.example.com
+    cache: myteam/mycache
+    token: ${{ secrets.XILO_TOKEN }}
 - run: nix build
 ```
 
