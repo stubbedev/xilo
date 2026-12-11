@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 )
@@ -73,18 +74,61 @@ func notPushed(paths []string, cause error) error {
 	return fmt.Errorf("%d store paths not pushed: %s: %w", len(paths), strings.Join(paths, ", "), cause)
 }
 
-func watchAndPush(stopCtx, pushCtx context.Context, storeDir string, watch watchFunc, push pushFunc, watching func()) error {
+type gcRoots interface {
+	Hold(ctx context.Context, paths []string) (held []string, invalid int, err error)
+	Release(paths []string) error
+}
+
+var errPushStopped = errors.New("pushing stopped")
+
+func watchAndPush(stopCtx, pushCtx context.Context, storeDir string, watch watchFunc, roots gcRoots, push pushFunc, watching func()) error {
 	watchCtx, stopWatching := context.WithCancel(stopCtx)
 	defer stopWatching()
-	q := newPathQueue()
+	holdCtx, stopHolding := context.WithCancelCause(pushCtx)
+	defer stopHolding(nil)
+	found, held := newPathQueue(), newPathQueue()
 	watched := make(chan struct{})
 	var watchErr error
 	go func() {
-		watchErr = watch(watchCtx, storeDir, q.add, watching)
+		watchErr = watch(watchCtx, storeDir, found.add, watching)
 		close(watched)
 	}()
-	pushErr := q.run(watched, pushCtx, push)
+	holding := make(chan struct{})
+	var holdErr error
+	go func() {
+		holdErr = found.run(watched, holdCtx, func(ctx context.Context, batch []string) error {
+			kept, invalid, err := roots.Hold(ctx, batch)
+			if err != nil {
+				return err
+			}
+			if invalid > 0 {
+				fmt.Fprintf(os.Stderr, "xilo watch: skipped %d store paths that never became valid (failed builds)\n", invalid)
+			}
+			for _, path := range kept {
+				held.add(path)
+			}
+			return nil
+		})
+		stopWatching()
+		close(holding)
+	}()
+	var releaseErrs []error
+	pushErr := held.run(holding, pushCtx, func(ctx context.Context, batch []string) error {
+		if err := push(ctx, batch); err != nil {
+			return err
+		}
+		if err := roots.Release(batch); err != nil {
+			releaseErrs = append(releaseErrs, err)
+		}
+		return nil
+	})
+	stopHolding(errPushStopped)
 	stopWatching()
+	<-holding
 	<-watched
-	return errors.Join(watchErr, pushErr)
+	var leftErr error
+	if left := held.take(); len(left) > 0 {
+		leftErr = notPushed(left, errPushStopped)
+	}
+	return errors.Join(watchErr, holdErr, pushErr, leftErr, errors.Join(releaseErrs...))
 }

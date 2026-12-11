@@ -555,10 +555,10 @@ func queryClosure(ctx context.Context, paths []string) ([]pathInfo, error) {
 	return parsePathInfo(out)
 }
 
-// ValidPaths returns the paths the store holds as valid, in their order. A
+// validPaths returns the paths the store holds as valid, in their order. A
 // build that failed still drops its lock, so the store watcher sees output
 // paths that never became valid; pushing one would fail its whole batch.
-func ValidPaths(ctx context.Context, paths []string) ([]string, error) {
+func validPaths(ctx context.Context, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}

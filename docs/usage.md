@@ -60,6 +60,13 @@ The watcher never drops a path: paths that become valid while a push is
 running are queued and pushed together in the next batch. If a push fails, it
 stops and exits non-zero naming every path it did not push.
 
+A queued path is kept alive until it is pushed: the watcher registers an
+indirect garbage-collector root for it in `gcroots/` under xilo's cache
+directory (`$XILO_CACHE_DIR`, else `~/.cache/xilo`) as soon as it is queued,
+and removes it once the path is pushed, or when the watcher exits. A watcher
+killed with SIGKILL cannot remove its roots; delete its `gcroots/watch-*`
+directory to release them.
+
 Stop it with SIGINT or SIGTERM (`kill <pid>`, Ctrl-C). The first signal stops
 watching the store, then finishes the push in flight and pushes everything
 still queued; it exits 0 once all of it is in the cache. A second signal
@@ -91,24 +98,11 @@ builds:
 - run: nix build
 ```
 
-Post steps run in reverse order, so an action that collects garbage in its
-post step, such as `nix-community/cache-nix-action` with a store size limit,
-must come before xilo. Placed after it, its collection runs first and deletes
-paths the watcher has not pushed yet, and the post step fails naming them.
-
-```yaml
-- uses: DeterminateSystems/nix-installer-action@main
-- uses: nix-community/cache-nix-action@v7
-  with:
-    primary-key: nix-${{ runner.os }}-${{ hashFiles('**/flake.lock') }}
-    gc-max-store-size-linux: 5G
-- uses: stubbedev/xilo@v2
-  with:
-    url: https://cache.example.com
-    cache: myteam/mycache
-    token: ${{ secrets.XILO_TOKEN }}
-- run: nix build
-```
+The watcher holds a garbage-collector root for every path from the moment it
+is queued until it is pushed, so a collection that runs before the post step,
+such as `nix-community/cache-nix-action`'s with a store size limit, cannot
+delete a path still waiting to be pushed, whichever order the two actions are
+in.
 
 Paths signed by an `upstream_keys` key (cache.nixos.org) are skipped, so a job
 pushes what it built, not what it downloaded.

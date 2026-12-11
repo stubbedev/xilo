@@ -57,7 +57,7 @@ func watchCmd() *cobra.Command {
 		Use:   "watch <account>/<cache>",
 		Short: "Watch the Nix store and auto-push newly-built paths (Linux, macOS)",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			url, token = resolveServer(url, token)
 			if url == "" {
 				return errNoServer
@@ -70,20 +70,12 @@ func watchCmd() *cobra.Command {
 			cl.Quiet = true
 			pushCtx, abort := abortOnSecondSignal(cmd.Context())
 			defer abort()
-			pushValid := func(ctx context.Context, paths []string) error {
-				valid, err := push.ValidPaths(ctx, paths)
-				if err != nil {
-					return err
-				}
-				if skipped := len(paths) - len(valid); skipped > 0 {
-					fmt.Fprintf(os.Stderr, "xilo watch: skipped %d store paths that never became valid (failed builds)\n", skipped)
-				}
-				if len(valid) == 0 {
-					return nil
-				}
-				return cl.Push(ctx, valid)
+			roots, err := push.NewGCRoots()
+			if err != nil {
+				return err
 			}
-			return watchAndPush(cmd.Context(), pushCtx, storeDir, watchStore, pushValid, func() {
+			defer func() { err = errors.Join(err, roots.Close()) }()
+			return watchAndPush(cmd.Context(), pushCtx, storeDir, watchStore, roots, cl.Push, func() {
 				fmt.Printf("watching %s → pushing to %s\n", storeDir, cache)
 			})
 		},
