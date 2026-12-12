@@ -63,9 +63,10 @@ stops and exits non-zero naming every path it did not push.
 A queued path is kept alive until it is pushed: the watcher registers an
 indirect garbage-collector root for it in `gcroots/` under xilo's cache
 directory (`$XILO_CACHE_DIR`, else `~/.cache/xilo`) as soon as it is queued,
-and removes it once the path is pushed, or when the watcher exits. A watcher
-killed with SIGKILL cannot remove its roots; delete its `gcroots/watch-*`
-directory to release them.
+and removes it once the path is pushed, or when the watcher exits. Each
+watcher holds a lock on its own `gcroots/watch-*` directory while it runs, so
+the roots of a watcher killed with SIGKILL are released by the next watcher to
+start, which removes every such directory whose lock nobody holds.
 
 Stop it with SIGINT or SIGTERM (`kill <pid>`, Ctrl-C). The first signal stops
 watching the store, then finishes the push in flight and pushes everything

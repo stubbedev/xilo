@@ -83,9 +83,11 @@ func TestWatchKeepsAQueuedPathAliveThroughAGarbageCollection(t *testing.T) {
 	if roots := rootsOf(t, queued); !strings.Contains(roots, os.Getenv("XILO_CACHE_DIR")) {
 		t.Fatalf("%s not rooted by the watcher while it was queued:\n%s", queued, roots)
 	}
-	out, err := exec.Command("nix-store", "--delete", queued).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "still alive") {
-		t.Fatalf("garbage collecting %s while it was queued: %v: %s", queued, err, out)
+	if out, err := exec.Command("nix-store", "--delete", queued).CombinedOutput(); err == nil {
+		t.Fatalf("garbage collecting %s while it was queued deleted it:\n%s", queued, out)
+	}
+	if out, err := exec.Command("nix-store", "--check-validity", queued).CombinedOutput(); err != nil {
+		t.Fatalf("%s gone after a garbage collection while it was queued: %v: %s", queued, err, out)
 	}
 	cancel()
 	close(release)
