@@ -32,7 +32,7 @@
             ]
           );
         };
-        vendorHash = "sha256-D7SH0Zd3OTAqNqdx3x0jh8QsQHQdj338RSsFfkEEV44=";
+        vendorHash = "sha256-ZbMC8YXplrhJLWzgZFhVmf7HwYu4liUSqglhl1f59Is=";
         # Hash the module cache (go mod download), not a vendor tree: `go mod
         # vendor` walks the import graph, so its output would depend on the
         # generated _templ.go (templui is imported only from codegen) and on
