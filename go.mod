@@ -2,6 +2,8 @@ module github.com/stubbedev/xilo
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require (
 	github.com/Oudwins/tailwind-merge-go v0.2.3
 	github.com/a-h/templ v0.3.1118
