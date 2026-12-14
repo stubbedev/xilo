@@ -16,12 +16,17 @@ GO_LDFLAGS := "-X main.version=$(git describe --tags --always --dirty 2>/dev/nul
 generate:
     go tool templ generate
 
-# Rebuild the Tailwind stylesheet (internal/server/static/xilo-tw.css) from the
-# templ views + templui component sources. The output is a generated artifact
-# (git-ignored, embedded via //go:embed); every build recipe runs this first.
+# Rebuild the committed Tailwind stylesheet (internal/server/static/xilo-tw.css)
+# from the templ views + templui component sources, with the tailwindcss_4 of
+# the flake's locked nixpkgs: the one pin css-check compares against.
 css:
-    TAILWINDCSS='nix run nixpkgs#tailwindcss_4 --' ./scripts/build-css.sh
+    TAILWINDCSS='nix run --inputs-from . nixpkgs#tailwindcss_4 --' ./scripts/build-css.sh
     @echo "Built internal/server/static/xilo-tw.css"
+
+# Strict read-only check (just check, CI): the committed stylesheet is exactly
+# what the views and the pinned Tailwind produce.
+css-check: css
+    git diff --exit-code -- internal/server/static/xilo-tw.css
 
 # Build the binary into ./bin/ (regenerates views first).
 build: css generate
@@ -204,7 +209,7 @@ coverage:
     }
 
 # Everything CI checks.
-check: lint test platforms-check schema-check toolchain-check nix-check brand-check action-check coverage
+check: lint test css-check platforms-check schema-check toolchain-check nix-check brand-check action-check coverage
 
 # Syntax-check the GitHub Action's scripts.
 action-check:

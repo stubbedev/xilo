@@ -48,11 +48,8 @@ jobs:
         with:
           url: ${{ vars.XILO_URL }}
           cache: ${{ vars.XILO_CACHE }}
-      # Admin CSS is generated (not committed) and embedded via go:embed.
-      - name: build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
+      - name: committed admin CSS is current
+        run: nix run nixpkgs#just -- css-check
       # *_templ.go is not committed — generate it (templ version from go.mod).
       - name: generate templ views
         run: go tool templ generate
@@ -97,10 +94,6 @@ jobs:
           go-version-file: go.mod
           cache: true
       - uses: DeterminateSystems/nix-installer-action@v23
-      - name: build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
       - name: generate templ views
         run: go tool templ generate
       - name: packages in the darwin client binary
@@ -141,13 +134,8 @@ jobs:
           go-version-file: go.mod
           cache: true
       # govulncheck type-checks the whole graph, so it needs the generated
-      # artifacts like any build does: no xilo-tw.css means a failed go:embed
-      # and no *_templ.go means 40 undefined views, which is a compile error
-      # reported as if the scan had found something.
-      - name: build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
+      # views like any build does: no *_templ.go means 40 undefined views,
+      # which is a compile error reported as if the scan had found something.
       - name: generate templ views
         run: go tool templ generate
       # Reachability-filtered: govulncheck traces call paths, so an advisory
@@ -342,10 +330,6 @@ jobs:
         with:
           url: ${{ vars.XILO_URL }}
           cache: ${{ vars.XILO_CACHE }}
-      - name: build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
       - name: generate templ views
         run: go tool templ generate
       - name: run CLI e2e suite
@@ -464,10 +448,6 @@ jobs:
 
       # Regenerate schemas/xilo.schema.json from the config.Config Go types
       # so a new/changed field always flows into editor hinting.
-      - name: build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
       - name: regenerate schema
         run: |
           go tool templ generate

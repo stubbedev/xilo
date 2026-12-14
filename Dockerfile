@@ -20,13 +20,6 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=docker
-# Admin CSS is a generated artifact (not committed); build it before compiling
-# since it's embedded via go:embed. Tailwind standalone CLI, musl build, pinned
-# by version and SHA-256 in scripts/install-tailwind.sh (v4.3+ binaries link
-# libstdc++/libgcc dynamically, hence those runtime libs).
-RUN apk add --no-cache bash curl libstdc++ libgcc \
- && ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss \
- && sh scripts/build-css.sh
 # Views are generated at build time (*_templ.go is not committed); templ's
 # version comes from go.mod so it can't drift.
 RUN go tool templ generate

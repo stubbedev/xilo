@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
 # Build the admin Tailwind stylesheet (internal/server/static/xilo-tw.css) from
-# the templ views + the templui component sources. The output is a generated
-# artifact — NOT committed — so every build (local, CI, Docker, Nix) runs this
-# before `go build` (the CSS is embedded via //go:embed static).
+# the templ views + the templui component sources. The output is committed, so
+# a build needs only Go; `just css` regenerates it and `just css-check` (in
+# `just check` and CI) fails when it differs from what the views produce.
 #
-# Requires `tailwindcss` (v4) on PATH; override with $TAILWINDCSS (e.g. the just
-# recipe passes `nix run nixpkgs#tailwindcss_4 --`).
+# Requires `tailwindcss` (v4) on PATH; override with $TAILWINDCSS (the just
+# recipe passes the flake's locked tailwindcss_4).
 set -eu
 
 cd "$(CDPATH= cd "$(dirname "$0")/.." && pwd)"

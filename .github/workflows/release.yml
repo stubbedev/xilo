@@ -30,11 +30,6 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          # Admin CSS is a generated artifact (git-ignored) embedded via
-          # go:embed — build it on the host first, else the binary ships an
-          # unstyled UI. Tailwind pinned (v4.3+ latest went dynamically linked).
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
           # templ must run as a host binary regardless of the target platform;
           # its version comes from go.mod so it can't drift.
           GOOS='' GOARCH='' go tool templ generate

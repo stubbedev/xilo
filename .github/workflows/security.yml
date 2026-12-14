@@ -70,12 +70,8 @@ jobs:
         with:
           go-version-file: go.mod
       # govulncheck type-checks the whole graph, so it needs the generated
-      # artifacts like any build does (same steps as ci.yml's vuln job):
-      # no xilo-tw.css fails go:embed, no *_templ.go leaves the views undefined.
-      - name: Build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
+      # views like any build does (same step as ci.yml's vuln job): no
+      # *_templ.go leaves the views undefined.
       - name: Generate templ views
         run: go tool templ generate
       - name: Install govulncheck

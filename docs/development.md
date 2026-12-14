@@ -18,9 +18,12 @@ and the checked-in `.envrc` loads it whenever you `cd` in.
 The admin UI is [templ](https://templ.guide/) components (the
 [templUI](https://templui.io/) library) styled with
 [Tailwind CSS v4](https://tailwindcss.com/), compiled into a single embedded
-stylesheet at build time. The generated `*_templ.go` and CSS are rebuilt by
-`just` and git-ignored; `schemas/xilo.schema.json` is committed and verified in
-sync by CI.
+embedded stylesheet. The stylesheet is committed, so a build needs nothing but
+Go: `just css` regenerates it after a class or `input.css` change, with the
+flake's locked `tailwindcss_4`, and `just css-check` (in `just check` and CI)
+fails when the committed copy differs from what the views produce. The
+generated `*_templ.go` are rebuilt by `just` and git-ignored;
+`schemas/xilo.schema.json` is committed and verified in sync by CI.
 
 Tests beyond `go test ./...`: `tests/e2e/cli.sh` (real Nix and a container),
 the k6 suites in [`tests/k6`](../tests/k6/README.md) (`just k6-ops`,

@@ -62,10 +62,6 @@ jobs:
         with:
           url: ${{ vars.XILO_URL }}
           cache: ${{ vars.XILO_CACHE }}
-      - name: build admin CSS
-        run: |
-          ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
-          ./scripts/build-css.sh
       - name: generate templ views
         run: go tool templ generate
       # An interrupted push must leave the path absent rather than
