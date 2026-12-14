@@ -39,6 +39,12 @@ That one push does everything automatable:
   (arm64) tarballs (version-less
   asset names, so `releases/latest/download/xilo-<os>-<arch>.tar.gz` stays a
   stable install URL) and publishes the GitHub release with generated notes.
+- **nix-cache job** builds `packages.default` and `packages.xilo-cli` on an
+  x86_64-linux, an aarch64-linux and an aarch64-darwin runner and pushes them,
+  with their closure, to `https://xilos.dev/c/stubbedev/main` through this
+  repository's own action. It needs a push token for that cache in the
+  `XILO_TOKEN` repository secret; without it the job fails rather than
+  publishing a release nobody can substitute.
 - **Docker workflow** publishes `ghcr.io/stubbedev/xilo` tagged `latest`,
   `<version>`, and the commit SHA.
 - **major-tag job** force-moves the floating major tag (`v2`) to the new

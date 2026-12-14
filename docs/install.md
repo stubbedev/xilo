@@ -53,6 +53,26 @@ point a riscv64 host at it with a remote builder configured:
 }
 ```
 
+### Binary cache
+
+Every release after v2.0.4 is built for `x86_64-linux`, `aarch64-linux` and
+`aarch64-darwin` and pushed to a public xilo cache, so `packages.default` and
+`packages.xilo-cli` of a tagged flake (`github:stubbedev/xilo/<tag>`)
+substitute instead of compiling Go and xilo. Commands run against the flake
+itself (`nix run`, `nix profile install`) offer to use it through the flake's
+`nixConfig`. A system that takes the flake as an input adds it to its own
+configuration:
+
+```nix
+nix.settings = {
+  extra-substituters = [ "https://xilos.dev/c/stubbedev/main" ];
+  extra-trusted-public-keys = [ "xilos.dev/stubbedev/main-1:397R6S49v/FSvP+mZ3HlKrVN1KXhgzHIEIHxA/UuG6Y=" ];
+};
+```
+
+Only tagged releases are guaranteed to be there. riscv64 outputs are not
+built in CI and still build locally.
+
 Module usage is documented under [NixOS module](configuration.md#nixos-module) and
 [home-manager module](configuration.md#home-manager-module).
 
