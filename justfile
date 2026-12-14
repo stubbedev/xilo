@@ -129,7 +129,7 @@ platforms-check: generate
     set -euo pipefail
     for os in {{platforms}}; do
         for tags in "" noserver; do
-            GOOS="$os" go vet -tags "$tags" ./...
+            CGO_ENABLED=0 GOOS="$os" go vet -tags "$tags" ./...
         done
     done
     echo "vetted on {{platforms}}"
