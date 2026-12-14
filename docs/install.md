@@ -32,26 +32,15 @@ nix profile install github:stubbedev/xilo  # the full binary
 ```
 
 Client-only machines can install `packages.xilo-cli`: the same CLI without
-`xilo serve`, and without templ and Tailwind as build inputs. That is the only
-option on platforms nixpkgs has no `tailwindcss_4` for (`riscv64-linux`, where
-`packages.default` *is* `xilo-cli`):
+`xilo serve` and the admin UI.
 
 ```sh
 nix profile install github:stubbedev/xilo#xilo-cli
 ```
 
-riscv64 machines that need the server take `xilo-riscv64`, the full binary
-cross-compiled from an x86_64 or aarch64 builder (templ and Tailwind run on the
-builder, only Go targets riscv64). Build it there and `nix copy` it over, or
-point a riscv64 host at it with a remote builder configured:
-
-```nix
-{ inputs, ... }: {
-  imports = [ inputs.xilo.nixosModules.default ];
-  services.xilo.package = inputs.xilo.packages.x86_64-linux.xilo-riscv64;
-  services.xilo.enable = true;
-}
-```
+`riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd` have no CI runner of
+their own, so their packages are the same Go build cross-compiled on
+`x86_64-linux`. Building them needs an `x86_64-linux` builder, local or remote.
 
 Module usage is documented under [NixOS module](configuration.md#nixos-module) and
 [home-manager module](configuration.md#home-manager-module).

@@ -156,9 +156,7 @@ secrets, in the format above.
 }
 ```
 
-`package` defaults to `packages.default` for the host's system. On riscv64 that
-is the client-only build, so a riscv64 server needs `package` pointed at the
-cross-built `xilo-riscv64` as shown under [Nix](install.md#nix).
+`package` defaults to `packages.default` for the host's system.
 
 ### home-manager module
 
