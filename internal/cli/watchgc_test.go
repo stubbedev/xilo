@@ -72,9 +72,9 @@ func TestWatchKeepsAQueuedPathAliveThroughAGarbageCollection(t *testing.T) {
 		return nil
 	}
 	done := make(chan error, 1)
-	go func() { done <- watchAndPush(stop, context.Background(), "", w.watch, roots, pushFn, func() {}) }()
+	go func() { done <- testWatch(w.watch, roots, pushFn).run(stop, context.Background()) }()
 
-	add := <-w.ready
+	add := (<-w.ready).valid
 	add(failed)
 	add(queued)
 	if batch := <-started; !slices.Equal(batch, []string{queued}) {

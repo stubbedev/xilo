@@ -29,7 +29,7 @@ type GCRoots struct {
 }
 
 func NewGCRoots() (roots *GCRoots, err error) {
-	state := stateDir()
+	state := StateDir()
 	if state == "" {
 		return nil, errors.New("no user cache directory for the store watcher's gc roots")
 	}

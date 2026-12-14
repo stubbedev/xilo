@@ -42,7 +42,7 @@ func TestWatchStore(t *testing.T) {
 	got := make(chan string, 16)
 	done := make(chan error, 1)
 	go func() {
-		done <- watchStore(ctx, dir, func(p string) { got <- p }, func() {})
+		done <- watchStore(ctx, dir, storeEvents{valid: func(p string) { got <- p }, watching: func() {}, through: func(time.Time) {}})
 	}()
 
 	// Realise paths as Nix does (lock, path, unlock) until the watcher
@@ -165,10 +165,20 @@ func TestWatchStoreReportsThePathRealisedRightAfterReady(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	got := make(chan string, 4)
+	through := make(chan time.Time, 64)
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- watchStore(ctx, dir, func(p string) { got <- p }, func() { close(ready) })
+		done <- watchStore(ctx, dir, storeEvents{
+			valid:    func(p string) { got <- p },
+			watching: func() { close(ready) },
+			through: func(before time.Time) {
+				select {
+				case through <- before:
+				default:
+				}
+			},
+		})
 	}()
 	select {
 	case <-ready:
@@ -177,6 +187,7 @@ func TestWatchStoreReportsThePathRealisedRightAfterReady(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("watchStore never reported ready")
 	}
+	realised := time.Now()
 	realise(t, dir, storeName("first"))
 	select {
 	case p := <-got:
@@ -185,6 +196,17 @@ func TestWatchStoreReportsThePathRealisedRightAfterReady(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the first path realised after ready was never reported")
+	}
+	for wait := time.After(5 * time.Second); ; {
+		select {
+		case before := <-through:
+			if before.Before(realised) {
+				continue
+			}
+		case <-wait:
+			t.Fatal("the watcher never said it had reported everything up to the realised path")
+		}
+		break
 	}
 	cancel()
 	if err := <-done; err != nil {

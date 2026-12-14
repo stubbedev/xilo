@@ -24,9 +24,9 @@ import (
 // paths it will never push again.
 const manifestMaxAge = 30 * 24 * time.Hour
 
-// stateDir is where the client caches manifests and filters. XILO_CACHE_DIR
+// StateDir is where the client caches manifests and filters. XILO_CACHE_DIR
 // overrides it (tests, CI, read-only HOME); empty disables caching entirely.
-func stateDir() string {
+func StateDir() string {
 	if d := os.Getenv("XILO_CACHE_DIR"); d != "" {
 		return d
 	}
@@ -40,7 +40,7 @@ func stateDir() string {
 // manifestDir namespaces manifests by chunking params: the same NAR splits into
 // a different chunk list under different params, and params are server-dictated.
 func manifestDir(p chunk.Params) string {
-	d := stateDir()
+	d := StateDir()
 	if d == "" {
 		return ""
 	}
@@ -88,7 +88,7 @@ func saveManifest(p chunk.Params, storeHash, narHash string, chunks []string) {
 		return
 	}
 	body := narHash + "\n" + strings.Join(chunks, "\n")
-	writeFileAtomic(filepath.Join(dir, storeHash), []byte(body))
+	_ = WriteFileAtomic(filepath.Join(dir, storeHash), []byte(body))
 }
 
 // pruneState drops manifests older than manifestMaxAge, at most once a day
@@ -105,7 +105,7 @@ func pruneState(p chunk.Params) {
 	if os.MkdirAll(dir, 0o755) != nil {
 		return
 	}
-	writeFileAtomic(stamp, nil)
+	_ = WriteFileAtomic(stamp, nil)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -128,7 +128,7 @@ const logMax = 4 << 20
 // OpenLog opens the log a detached push writes to, creating the state dir and
 // truncating the file if it has outgrown logMax. Returns the file and its path.
 func OpenLog() (*os.File, string, error) {
-	dir := stateDir()
+	dir := StateDir()
 	if dir == "" {
 		return nil, "", errors.New("no user cache directory for the push log")
 	}
@@ -148,17 +148,17 @@ func OpenLog() (*os.File, string, error) {
 
 // ---- chunk presence filter ----
 
-// filterKey names the on-disk copy of one server+cache's filter. Hashed: a base
-// URL is not a filename.
-func filterKey(base, cache string) string {
-	sum := sha256.Sum256([]byte(base + "\x00" + cache))
+// StateKey names an on-disk state file kept per server, cache and whatever else
+// it depends on. Hashed: a base URL is not a filename.
+func StateKey(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:16])
 }
 
 // cachedFilter returns the stored filter body, its ETag, and how long ago it
 // was fetched. A body with no ETag is still usable — just not revalidatable.
 func cachedFilter(key string) (body []byte, etag string, age time.Duration) {
-	dir := stateDir()
+	dir := StateDir()
 	if dir == "" {
 		return nil, "", 0
 	}
@@ -176,7 +176,7 @@ func cachedFilter(key string) (body []byte, etag string, age time.Duration) {
 }
 
 func saveFilter(key, etag string, body []byte) {
-	dir := stateDir()
+	dir := StateDir()
 	if dir == "" {
 		return
 	}
@@ -185,14 +185,14 @@ func saveFilter(key, etag string, body []byte) {
 		return
 	}
 	path := filepath.Join(dir, key)
-	writeFileAtomic(path, body)
-	writeFileAtomic(path+".etag", []byte(etag))
+	_ = WriteFileAtomic(path, body)
+	_ = WriteFileAtomic(path+".etag", []byte(etag))
 }
 
 // touchFilter marks a revalidated (304) copy as fresh so the next push inside
 // the freshness window skips the request entirely.
 func touchFilter(key string) {
-	dir := stateDir()
+	dir := StateDir()
 	if dir == "" {
 		return
 	}
@@ -213,19 +213,24 @@ func parseFilter(body []byte) *bloom.Filter {
 
 // ---- helpers ----
 
-// writeFileAtomic writes via a temp file + rename so a killed push (or two
-// concurrent ones) can never leave a half-written manifest behind.
-func writeFileAtomic(path string, data []byte) {
+// WriteFileAtomic writes via a temp file + rename so a killed process (or two
+// concurrent ones) can never leave a half-written file behind.
+func WriteFileAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
-		return
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	name := tmp.Name()
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Rename(name, path) != nil {
-		os.Remove(name)
+	err = errors.Join(werr, cerr)
+	if err == nil {
+		err = os.Rename(name, path)
 	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, errors.Join(err, os.Remove(name)))
+	}
+	return nil
 }
 
 // validHash guards path construction: a store hash reaches us from nix output

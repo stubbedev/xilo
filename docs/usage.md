@@ -68,6 +68,32 @@ watcher holds a lock on its own `gcroots/watch-*` directory while it runs, so
 the roots of a watcher killed with SIGKILL are released by the next watcher to
 start, which removes every such directory whose lock nobody holds.
 
+By default the watcher pushes only what becomes valid while it runs: a path
+built while it was stopped stays out of the cache. `--catch-up` closes that
+gap:
+
+```sh
+xilo watch --catch-up myteam/mycache
+```
+
+It keeps a checkpoint per server, cache and store in `watch/` under xilo's
+cache directory, a time before which every store path has been pushed (or
+skipped as upstream-signed, the same filter every push applies). On start it
+lists the store and pushes, in batches of at most 256, every path whose inode
+change time is after the checkpoint, minus a ten-minute margin for clock
+granularity and the gap between Nix registering a path and releasing its lock.
+Paths still being built are left to the watcher, which is already running by
+then, so nothing falls between the listing and the watch. The checkpoint moves
+forward only once everything found up to it is pushed, never after a failed or
+aborted push, so whatever an interrupted run missed is retried by the next one;
+re-sending a path the cache already holds costs a lookup, not an upload.
+
+The first run with `--catch-up`, and any run after the cache directory was
+cleared, finds no checkpoint. It starts one at that moment and pushes nothing
+built before it, saying so on stderr, so turning the flag on never uploads the
+whole store. To fill a cache with what is already there, push it once with
+`xilo push`.
+
 Stop it with SIGINT or SIGTERM (`kill <pid>`, Ctrl-C). The first signal stops
 watching the store, then finishes the push in flight and pushes everything
 still queued; it exits 0 once all of it is in the cache. A second signal
@@ -131,7 +157,7 @@ Client commands:
 | `xilo login <url>` | save a server profile (`--token`, `--name`, `--cache`, `--default`) |
 | `xilo use <account>/<cache>` | write `nix.conf` and netrc (`--default`, `--remove`) |
 | `xilo push [account/cache] <path>...` | push paths or a closure (`--jobs`, `--dry-run`, `--quiet`, `--detach`) |
-| `xilo watch <account>/<cache>` | push newly built store paths (Linux, macOS; `--store`) |
+| `xilo watch <account>/<cache>` | push newly built store paths (Linux, macOS; `--store`, `--catch-up`) |
 | `xilo status` | profile, token, scope, perms, expiry, `nix.conf` and netrc state |
 
 Administrative commands, run against the local database or against a remote

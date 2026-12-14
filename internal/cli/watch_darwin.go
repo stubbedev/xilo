@@ -19,7 +19,7 @@ const (
 	direntMax    = int(unsafe.Sizeof(syscall.Dirent{}))
 )
 
-func watchStore(ctx context.Context, storeDir string, onValid func(path string), watching func()) (err error) {
+func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error) {
 	kq, err := syscall.Kqueue()
 	if err != nil {
 		return fmt.Errorf("kqueue: %w", err)
@@ -56,10 +56,10 @@ func watchStore(ctx context.Context, storeDir string, onValid func(path string),
 		return err
 	}
 	defer func() { err = errors.Join(err, scan.Close()) }()
-	if err := lister.list(scan, onValid); err != nil {
+	if err := lister.list(scan, on.valid); err != nil {
 		return err
 	}
-	watching()
+	on.watching()
 
 	events := make([]syscall.Kevent_t, 2)
 	settle := watchSettle
@@ -82,9 +82,10 @@ func watchStore(ctx context.Context, storeDir string, onValid func(path string),
 		case <-time.After(settle):
 		}
 		start := time.Now()
-		if err := lister.list(scan, onValid); err != nil {
+		if err := lister.list(scan, on.valid); err != nil {
 			return err
 		}
+		on.through(start)
 		settle = max(watchSettle, watchScanShare*time.Since(start))
 	}
 }

@@ -7,11 +7,20 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 type pushFunc func(context.Context, []string) error
 
-type watchFunc func(ctx context.Context, storeDir string, onValid func(path string), watching func()) error
+type storeEvents struct {
+	valid    func(path string)
+	watching func()
+	through  func(before time.Time)
+}
+
+type watchFunc func(ctx context.Context, storeDir string, on storeEvents) error
+
+const watchBatch = 256
 
 type pathQueue struct {
 	mu      sync.Mutex
@@ -24,9 +33,10 @@ func newPathQueue() *pathQueue {
 	return &pathQueue{queued: map[string]bool{}, wake: make(chan struct{}, 1)}
 }
 
-func (q *pathQueue) add(path string) {
+func (q *pathQueue) add(path string) (queued bool) {
 	q.mu.Lock()
-	if !q.queued[path] {
+	queued = !q.queued[path]
+	if queued {
 		q.queued[path] = true
 		q.pending = append(q.pending, path)
 	}
@@ -35,9 +45,25 @@ func (q *pathQueue) add(path string) {
 	case q.wake <- struct{}{}:
 	default:
 	}
+	return queued
 }
 
 func (q *pathQueue) take() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := min(len(q.pending), watchBatch)
+	batch := q.pending[:n:n]
+	q.pending = q.pending[n:]
+	if len(q.pending) == 0 {
+		q.pending = nil
+	}
+	for _, path := range batch {
+		delete(q.queued, path)
+	}
+	return batch
+}
+
+func (q *pathQueue) drain() []string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	batch := q.pending
@@ -58,14 +84,14 @@ func (q *pathQueue) run(watched <-chan struct{}, pushCtx context.Context, push p
 					return nil
 				}
 			case <-pushCtx.Done():
-				if left := q.take(); len(left) > 0 {
+				if left := q.drain(); len(left) > 0 {
 					return notPushed(left, context.Cause(pushCtx))
 				}
 				return nil
 			}
 		}
 		if err := push(pushCtx, batch); err != nil {
-			return notPushed(append(batch, q.take()...), err)
+			return notPushed(append(batch, q.drain()...), err)
 		}
 	}
 }
@@ -81,23 +107,50 @@ type gcRoots interface {
 
 var errPushStopped = errors.New("pushing stopped")
 
-func watchAndPush(stopCtx, pushCtx context.Context, storeDir string, watch watchFunc, roots gcRoots, push pushFunc, watching func()) error {
+type storeWatch struct {
+	storeDir string
+	watch    watchFunc
+	roots    gcRoots
+	push     pushFunc
+	resume   resumer
+	watching func()
+}
+
+func (w storeWatch) run(stopCtx, pushCtx context.Context) error {
 	watchCtx, stopWatching := context.WithCancel(stopCtx)
 	defer stopWatching()
 	holdCtx, stopHolding := context.WithCancelCause(pushCtx)
 	defer stopHolding(nil)
+	progress := newWatchProgress(w.resume.save, stopWatching)
 	found, held := newPathQueue(), newPathQueue()
+	report := func(path string) {
+		progress.begin(1)
+		if !found.add(path) {
+			progress.done(1)
+		}
+	}
+	var resumeErr error
+	watching := func() {
+		w.watching()
+		before, err := w.resume.resume(report)
+		if err != nil {
+			resumeErr = err
+			stopWatching()
+			return
+		}
+		progress.through(before)
+	}
 	watched := make(chan struct{})
 	var watchErr error
 	go func() {
-		watchErr = watch(watchCtx, storeDir, found.add, watching)
+		watchErr = w.watch(watchCtx, w.storeDir, storeEvents{valid: report, watching: watching, through: progress.through})
 		close(watched)
 	}()
 	holding := make(chan struct{})
 	var holdErr error
 	go func() {
 		holdErr = found.run(watched, holdCtx, func(ctx context.Context, batch []string) error {
-			kept, invalid, err := roots.Hold(ctx, batch)
+			kept, invalid, err := w.roots.Hold(ctx, batch)
 			if err != nil {
 				return err
 			}
@@ -105,8 +158,11 @@ func watchAndPush(stopCtx, pushCtx context.Context, storeDir string, watch watch
 				fmt.Fprintf(os.Stderr, "xilo watch: skipped %d store paths that never became valid (failed builds)\n", invalid)
 			}
 			for _, path := range kept {
-				held.add(path)
+				if !held.add(path) {
+					progress.done(1)
+				}
 			}
+			progress.done(len(batch) - len(kept))
 			return nil
 		})
 		stopWatching()
@@ -114,12 +170,13 @@ func watchAndPush(stopCtx, pushCtx context.Context, storeDir string, watch watch
 	}()
 	var releaseErrs []error
 	pushErr := held.run(holding, pushCtx, func(ctx context.Context, batch []string) error {
-		if err := push(ctx, batch); err != nil {
+		if err := w.push(ctx, batch); err != nil {
 			return err
 		}
-		if err := roots.Release(batch); err != nil {
+		if err := w.roots.Release(batch); err != nil {
 			releaseErrs = append(releaseErrs, err)
 		}
+		progress.done(len(batch))
 		return nil
 	})
 	stopHolding(errPushStopped)
@@ -127,8 +184,8 @@ func watchAndPush(stopCtx, pushCtx context.Context, storeDir string, watch watch
 	<-holding
 	<-watched
 	var leftErr error
-	if left := held.take(); len(left) > 0 {
+	if left := held.drain(); len(left) > 0 {
 		leftErr = notPushed(left, errPushStopped)
 	}
-	return errors.Join(watchErr, holdErr, pushErr, leftErr, errors.Join(releaseErrs...))
+	return errors.Join(resumeErr, watchErr, holdErr, pushErr, leftErr, errors.Join(releaseErrs...), progress.failure())
 }

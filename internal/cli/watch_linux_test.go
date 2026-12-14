@@ -41,7 +41,9 @@ func TestWatchStoreRescansWhatAnInotifyOverflowDropped(t *testing.T) {
 		mu.Unlock()
 	}
 	done := make(chan error, 1)
-	go func() { done <- watchStore(ctx, dir, onValid, func() {}) }()
+	go func() {
+		done <- watchStore(ctx, dir, storeEvents{valid: onValid, watching: func() {}, through: func(time.Time) {}})
+	}()
 
 	deadline := time.After(5 * time.Second)
 	for i := 0; ; i++ {

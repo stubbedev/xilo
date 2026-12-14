@@ -27,7 +27,7 @@ func saveFilterAged(t *testing.T, key, etag string, body []byte, age time.Durati
 	t.Helper()
 	saveFilter(key, etag, body)
 	old := time.Now().Add(-age)
-	if err := os.Chtimes(filepath.Join(stateDir(), "filters", key), old, old); err != nil {
+	if err := os.Chtimes(filepath.Join(StateDir(), "filters", key), old, old); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -356,7 +356,7 @@ func TestFilterRevalidatesWhenStale(t *testing.T) {
 	}
 
 	// Age the cached copy past the freshness window.
-	key := filterKey(c.base, c.cache)
+	key := StateKey(c.base, c.cache)
 	body, etag, _ := cachedFilter(key)
 	if body == nil || etag != f.filterETag {
 		t.Fatalf("filter not cached on disk (etag %q)", etag)

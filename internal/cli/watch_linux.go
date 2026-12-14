@@ -9,12 +9,13 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-func watchStore(ctx context.Context, storeDir string, onValid func(path string), watching func()) (err error) {
+func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error) {
 	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
 	if err != nil {
 		return fmt.Errorf("inotify_init: %w", err)
@@ -55,10 +56,10 @@ func watchStore(ctx context.Context, storeDir string, onValid func(path string),
 		return err
 	}
 	defer func() { err = errors.Join(err, scan.Close()) }()
-	if err := lister.list(scan, onValid); err != nil {
+	if err := lister.list(scan, on.valid); err != nil {
 		return err
 	}
-	watching()
+	on.watching()
 
 	ready := make([]syscall.EpollEvent, 2)
 	buf := make([]byte, 64*1024)
@@ -75,6 +76,7 @@ func watchStore(ctx context.Context, storeDir string, onValid func(path string),
 				return nil
 			}
 		}
+		before := time.Now()
 		n, err = syscall.Read(fd, buf)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
 			continue
@@ -100,17 +102,22 @@ func watchStore(ctx context.Context, storeDir string, onValid func(path string),
 				return err
 			}
 			if path, ok := storePath(storeDir, base); ok {
-				onValid(path)
+				on.valid(path)
 			}
 		}
 		if overflowed {
 			fmt.Fprintf(os.Stderr, "xilo watch: inotify queue for %s overflowed; rescanning the store for what it dropped\n", storeDir)
-			if err := lister.list(scan, onValid); err != nil {
+			if err := lister.list(scan, on.valid); err != nil {
 				return err
 			}
 		}
+		if n <= len(buf)-inotifyEventMax {
+			on.through(before)
+		}
 	}
 }
+
+const inotifyEventMax = syscall.SizeofInotifyEvent + syscall.NAME_MAX + 1
 
 func direntNameLen(rec []byte) int {
 	return bytes.IndexByte(rec[direntName:], 0)

@@ -183,7 +183,7 @@ func TestPruneState(t *testing.T) {
 
 func TestFilterCacheRoundTrip(t *testing.T) {
 	isolateState(t)
-	key := filterKey("http://example", "acme/web")
+	key := StateKey("http://example", "acme/web")
 	if body, etag, _ := cachedFilter(key); body != nil || etag != "" {
 		t.Fatal("cold filter cache returned data")
 	}
@@ -198,7 +198,7 @@ func TestFilterCacheRoundTrip(t *testing.T) {
 
 	// touchFilter refreshes the copy after a 304.
 	old := time.Now().Add(-time.Hour)
-	path := filepath.Join(stateDir(), "filters", key)
+	path := filepath.Join(StateDir(), "filters", key)
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
@@ -212,17 +212,17 @@ func TestFilterCacheRoundTrip(t *testing.T) {
 }
 
 func TestFilterKeyDistinguishesServerAndCache(t *testing.T) {
-	a := filterKey("http://one", "acme/web")
-	if a != filterKey("http://one", "acme/web") {
-		t.Fatal("filterKey is not stable")
+	a := StateKey("http://one", "acme/web")
+	if a != StateKey("http://one", "acme/web") {
+		t.Fatal("StateKey is not stable")
 	}
-	for _, other := range []string{filterKey("http://two", "acme/web"), filterKey("http://one", "acme/other")} {
+	for _, other := range []string{StateKey("http://two", "acme/web"), StateKey("http://one", "acme/other")} {
 		if a == other {
-			t.Fatal("filterKey collides across servers or caches")
+			t.Fatal("StateKey collides across servers or caches")
 		}
 	}
 	if strings.ContainsAny(a, "/\\.") {
-		t.Fatalf("filterKey %q is not a safe filename", a)
+		t.Fatalf("StateKey %q is not a safe filename", a)
 	}
 }
 
@@ -238,8 +238,11 @@ func TestParseFilterRejectsJunk(t *testing.T) {
 func TestWriteFileAtomicOverwrites(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f")
-	writeFileAtomic(path, []byte("one"))
-	writeFileAtomic(path, []byte("two"))
+	for _, body := range []string{"one", "two"} {
+		if err := WriteFileAtomic(path, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "two" {
 		t.Fatalf("got %q, %v", got, err)
@@ -252,8 +255,10 @@ func TestWriteFileAtomicOverwrites(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("%d entries left, want 1: %v", len(entries), entries)
 	}
-	// An unwritable directory is a silent no-op, not a panic.
-	writeFileAtomic(filepath.Join(dir, "missing-subdir", "f"), []byte("x"))
+	missing := filepath.Join(dir, "missing-subdir", "f")
+	if err := WriteFileAtomic(missing, []byte("x")); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("writing into a missing directory: err = %v, want one naming %s", err, missing)
+	}
 }
 
 func TestValidHash(t *testing.T) {
@@ -282,7 +287,7 @@ func TestLoadFilterOfflineUsesStaleCopy(t *testing.T) {
 	f := newFakeServer(t, filterCfg())
 	c := newTestClient(f, "", 0)
 	body, etag := filterOver(t, []string{hex64(1)})
-	saveFilterAged(t, filterKey(c.base, c.cache), etag, body, filterFresh+time.Minute)
+	saveFilterAged(t, StateKey(c.base, c.cache), etag, body, filterFresh+time.Minute)
 	f.srv.Close() // server gone
 
 	c.loadFilter(context.Background())

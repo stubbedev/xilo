@@ -244,7 +244,7 @@ func isConflict(err error) bool {
 // local copy is used as-is (no request at all); otherwise it revalidates with
 // If-None-Match. Any failure leaves c.filter nil and the pusher just asks.
 func (c *Client) loadFilter(ctx context.Context) {
-	key := filterKey(c.base, c.cache)
+	key := StateKey(c.base, c.cache)
 	body, etag, age := cachedFilter(key)
 	if body != nil && age < filterFresh {
 		c.filter = parseFilter(body)

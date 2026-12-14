@@ -15,16 +15,20 @@ import (
 )
 
 type fakeWatcher struct {
-	ready chan func(string)
+	ready chan storeEvents
 }
 
-func newFakeWatcher() *fakeWatcher { return &fakeWatcher{ready: make(chan func(string), 1)} }
+func newFakeWatcher() *fakeWatcher { return &fakeWatcher{ready: make(chan storeEvents, 1)} }
 
-func (w *fakeWatcher) watch(ctx context.Context, _ string, onValid func(string), ready func()) error {
-	ready()
-	w.ready <- onValid
+func (w *fakeWatcher) watch(ctx context.Context, _ string, on storeEvents) error {
+	on.watching()
+	w.ready <- on
 	<-ctx.Done()
 	return nil
+}
+
+func testWatch(watch watchFunc, roots gcRoots, push pushFunc) storeWatch {
+	return storeWatch{watch: watch, roots: roots, push: push, resume: liveOnly{}, watching: func() {}}
 }
 
 type recordingPusher struct {
@@ -40,7 +44,10 @@ func newRecordingPusher() *recordingPusher {
 }
 
 func (p *recordingPusher) push(ctx context.Context, batch []string) error {
-	p.started <- batch
+	select {
+	case p.started <- batch:
+	default:
+	}
 	select {
 	case <-p.release:
 	case <-ctx.Done():
@@ -113,10 +120,10 @@ func TestWatchDropsNothingWhilePushIsSlow(t *testing.T) {
 	w, p := newFakeWatcher(), newRecordingPusher()
 	done := make(chan error, 1)
 	go func() {
-		done <- watchAndPush(stop, context.Background(), "", w.watch, newMemRoots(), p.push, func() {})
+		done <- testWatch(w.watch, newMemRoots(), p.push).run(stop, context.Background())
 	}()
 
-	add := <-w.ready
+	add := (<-w.ready).valid
 	want := storePaths(total)
 	for _, path := range want {
 		add(path)
@@ -142,9 +149,9 @@ func TestWatchStopFinishesTheInFlightPushAndDrainsTheQueue(t *testing.T) {
 	stop, cancel := context.WithCancel(context.Background())
 	w, p, roots := newFakeWatcher(), newRecordingPusher(), newMemRoots()
 	done := make(chan error, 1)
-	go func() { done <- watchAndPush(stop, context.Background(), "", w.watch, roots, p.push, func() {}) }()
+	go func() { done <- testWatch(w.watch, roots, p.push).run(stop, context.Background()) }()
 
-	add := <-w.ready
+	add := (<-w.ready).valid
 	paths := storePaths(3)
 	add(paths[0])
 	<-p.started
@@ -170,9 +177,9 @@ func TestWatchFailedDrainNamesEveryUnpushedPath(t *testing.T) {
 	w, p, roots := newFakeWatcher(), newRecordingPusher(), newMemRoots()
 	p.fail = errors.New("server down")
 	done := make(chan error, 1)
-	go func() { done <- watchAndPush(stop, context.Background(), "", w.watch, roots, p.push, func() {}) }()
+	go func() { done <- testWatch(w.watch, roots, p.push).run(stop, context.Background()) }()
 
-	add := <-w.ready
+	add := (<-w.ready).valid
 	paths := storePaths(3)
 	add(paths[0])
 	<-p.started
@@ -200,9 +207,9 @@ func TestWatchAbortDuringDrainNamesEveryUnpushedPath(t *testing.T) {
 	pushCtx, abort := context.WithCancelCause(context.Background())
 	w, p := newFakeWatcher(), newRecordingPusher()
 	done := make(chan error, 1)
-	go func() { done <- watchAndPush(stop, pushCtx, "", w.watch, newMemRoots(), p.push, func() {}) }()
+	go func() { done <- testWatch(w.watch, newMemRoots(), p.push).run(stop, pushCtx) }()
 
-	add := <-w.ready
+	add := (<-w.ready).valid
 	paths := storePaths(2)
 	add(paths[0])
 	<-p.started
@@ -226,7 +233,7 @@ func TestWatchStoppedIdleIsClean(t *testing.T) {
 	w, p := newFakeWatcher(), newRecordingPusher()
 	done := make(chan error, 1)
 	go func() {
-		done <- watchAndPush(stop, context.Background(), "", w.watch, newMemRoots(), p.push, func() {})
+		done <- testWatch(w.watch, newMemRoots(), p.push).run(stop, context.Background())
 	}()
 	<-w.ready
 	cancel()
@@ -240,12 +247,12 @@ func TestWatcherErrorStillDrainsTheQueue(t *testing.T) {
 	p := newRecordingPusher()
 	close(p.release)
 	paths := storePaths(2)
-	err := watchAndPush(context.Background(), context.Background(), "", func(_ context.Context, _ string, onValid func(string), _ func()) error {
+	err := testWatch(func(_ context.Context, _ string, on storeEvents) error {
 		for _, path := range paths {
-			onValid(path)
+			on.valid(path)
 		}
 		return broken
-	}, newMemRoots(), p.push, func() {})
+	}, newMemRoots(), p.push).run(context.Background(), context.Background())
 	if !errors.Is(err, broken) {
 		t.Fatalf("err = %v, want the watcher's failure", err)
 	}
@@ -274,5 +281,26 @@ func TestSecondSignalAbortsThePush(t *testing.T) {
 	case <-pushCtx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the second signal did not abort the push")
+	}
+}
+
+func TestPathQueueTakesBoundedBatches(t *testing.T) {
+	q := newPathQueue()
+	want := storePaths(2*watchBatch + 1)
+	for _, path := range want {
+		q.add(path)
+	}
+	first := q.take()
+	if !slices.Equal(first, want[:watchBatch]) {
+		t.Fatalf("first batch has %d paths, want the first %d", len(first), watchBatch)
+	}
+	if !q.add(first[0]) {
+		t.Fatal("a path taken for pushing was not queued again when reported again")
+	}
+	if q.add(want[watchBatch]) {
+		t.Fatal("a path still pending was queued twice")
+	}
+	if rest := q.drain(); len(rest) != watchBatch+2 {
+		t.Fatalf("drained %d paths, want the %d left", len(rest), watchBatch+2)
 	}
 }
