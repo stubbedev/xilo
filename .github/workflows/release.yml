@@ -63,30 +63,6 @@ jobs:
           files: dist/*
           generate_release_notes: true
 
-  nix-cache:
-    name: nix cache ${{ matrix.system }}
-    needs: release
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        include:
-          - { system: x86_64-linux, runner: ubuntu-latest }
-          - { system: aarch64-linux, runner: ubuntu-24.04-arm }
-          - { system: aarch64-darwin, runner: macos-latest }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: DeterminateSystems/nix-installer-action@v23
-      - uses: ./
-        with:
-          url: https://xilos.dev
-          cache: stubbedev/main
-          token: ${{ secrets.XILO_TOKEN }}
-          push: "true"
-          version: ${{ github.ref_name }}
-      - run: nix build --no-link -L .#packages.${{ matrix.system }}.default .#packages.${{ matrix.system }}.xilo-cli
-
   # Keep the floating major tag (uses: stubbedev/xilo@v2) on the newest
   # release — the convention Marketplace consumers pin to. The Marketplace
   # listing itself tracks the latest release automatically after the one-time
