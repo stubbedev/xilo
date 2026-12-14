@@ -119,6 +119,8 @@ jobs:
           run: |
             set -eu
             export GOTOOLCHAIN=auto
+            go tool templ generate
+            go build -o /dev/null ./cmd/xilo
             go build -tags noserver -o /dev/null ./cmd/xilo
             go list -tags noserver -deps ./cmd/xilo | grep '^github.com/stubbedev/xilo/internal/' | xargs go test -tags noserver
 
