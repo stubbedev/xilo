@@ -27,7 +27,7 @@ func pushCmd() *cobra.Command {
 			"newline-separated store paths from stdin (handy for a Nix post-build-hook).\n\n" +
 			"Nix runs a post-build-hook synchronously, so the build waits for the push.\n" +
 			"--detach hands the work to a background process and returns immediately;\n" +
-			"progress and errors go to the log it prints. `xilo watch` (Linux) is the\n" +
+			"progress and errors go to the log it prints. `xilo watch` (Linux, macOS, FreeBSD) is the\n" +
 			"other way to keep pushes off the build's critical path.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

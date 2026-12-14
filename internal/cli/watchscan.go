@@ -1,5 +1,3 @@
-//go:build linux || darwin
-
 package cli
 
 import (
@@ -133,7 +131,6 @@ func (s *storeScan) forgetUnlisted() error {
 }
 
 const (
-	direntIno    = unsafe.Offsetof(syscall.Dirent{}.Ino)
 	direntReclen = unsafe.Offsetof(syscall.Dirent{}.Reclen)
 	direntName   = unsafe.Offsetof(syscall.Dirent{}.Name)
 	listBufSize  = 1 << 20

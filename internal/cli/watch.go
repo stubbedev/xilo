@@ -1,5 +1,3 @@
-//go:build linux || darwin
-
 package cli
 
 import (
@@ -18,12 +16,6 @@ import (
 	"github.com/stubbedev/xilo/internal/push"
 )
 
-// watchCmd auto-pushes newly-built store paths. Mirrors `attic watch-store`:
-// Nix drops a `.lock` file in /nix/store while realising a path and removes it
-// when the path becomes valid. watchStore is per platform, on the stdlib
-// syscalls directly: inotify reports each lock-file deletion (watch_linux.go),
-// kqueue only that the directory changed, so the store is rescanned
-// (watch_darwin.go, watchscan.go).
 func abortOnSecondSignal(stopCtx context.Context) (context.Context, context.CancelFunc) {
 	abortCtx, abort := context.WithCancelCause(context.WithoutCancel(stopCtx))
 	sigs := make(chan os.Signal, 2)
@@ -57,7 +49,7 @@ func watchCmd() *cobra.Command {
 	var catchUpOn bool
 	c := &cobra.Command{
 		Use:   "watch <account>/<cache>",
-		Short: "Watch the Nix store and auto-push newly-built paths (Linux, macOS)",
+		Short: "Watch the Nix store and auto-push newly-built paths (Linux, macOS, FreeBSD)",
 		Long: `Watch the Nix store and push every path that becomes valid while the watcher runs.
 
 With --catch-up the watcher also pushes what became valid while it was stopped:
