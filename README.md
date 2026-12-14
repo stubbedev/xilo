@@ -136,12 +136,12 @@ Stored on disk: a host store keeps the closure unpacked, a cache stores it compr
 
 | Measure | xilo | attic | harmonia | nix-serve-ng | Garage + nix copy |
 |---|--:|--:|--:|--:|--:|
-| narinfo throughput (requests/s, higher is better) | **10,575/s** | 1,844/s | 7,310/s | 3,094/s | 4,347/s |
-| NAR pull throughput (MB/s, higher is better) | **1132 MB/s** | 110 MB/s | 986 MB/s | 15 MB/s | — |
-| Memory under pull load (peak RAM in use, lower is better) | 92 MiB | 126 MiB | 24 MiB | 24 MiB | **22 MiB** |
-| CPU per MB/s served (% of a core per MB/s, lower is better) | **0.13** | 1.35 | 0.20 | 7.20 | — |
-| Cold push of the closure (seconds, lower is better) | **2.9 s** | 7.1 s | — | — | 82.4 s |
-| Repeat push of the closure (seconds, lower is better) | **0.1 s** | 0.5 s | — | — | **0.1 s** |
+| narinfo throughput (requests/s, higher is better) | **5,183/s** | 1,141/s | 3,880/s | 1,398/s | 2,347/s |
+| NAR pull throughput (MB/s, higher is better) | 676 MB/s | 66 MB/s | **691 MB/s** | 10 MB/s | — |
+| Memory under pull load (peak RAM in use, lower is better) | 97 MiB | 135 MiB | 23 MiB | 24 MiB | **21 MiB** |
+| CPU per MB/s served (% of a core per MB/s, lower is better) | **0.25** | 2.40 | 0.29 | 12.0 | — |
+| Cold push of the closure (seconds, lower is better) | **3.8 s** | 9.6 s | — | — | 82.1 s |
+| Repeat push of the closure (seconds, lower is better) | **0.1 s** | 0.7 s | — | — | **0.1 s** |
 | Stored on disk (bytes for this closure) | 226 MB | 212 MB | 655 MB | 655 MB | 157 MB |
 | Image or closure to deploy (bytes, lower is better) | **12 MB** | 87 MB | 78 MB | 219 MB | 28 MB |
 
