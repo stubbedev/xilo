@@ -13,8 +13,8 @@ deployment with a restart policy and a commented S3 block;
 
 ## Prebuilt binary
 
-Every release publishes static binaries for `linux` (amd64, arm64, riscv64) and
-`darwin` (arm64):
+Every release publishes static binaries for `linux` (amd64, arm64, riscv64),
+`darwin` (arm64) and `freebsd` (amd64, arm64):
 
 ```sh
 curl -fsSL https://github.com/stubbedev/xilo/releases/latest/download/xilo-linux-amd64.tar.gz \
@@ -40,7 +40,13 @@ nix profile install github:stubbedev/xilo#xilo-cli
 
 `riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd` have no CI runner of
 their own, so their packages are the same Go build cross-compiled on
-`x86_64-linux`. Building them needs an `x86_64-linux` builder, local or remote.
+`x86_64-linux`. Tagged releases are in the [binary cache](#binary-cache);
+anything else needs an `x86_64-linux` builder, local or remote.
+
+### Binary cache
+
+Every release tag is built for every system above and pushed to a public xilo
+cache; the substituter and key are in the [README](../README.md#nix-binary-cache).
 
 Module usage is documented under [NixOS module](configuration.md#nixos-module) and
 [home-manager module](configuration.md#home-manager-module).

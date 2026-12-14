@@ -1,0 +1,49 @@
+name: Nix cache
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and push, e.g. v2.0.4
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    name: ${{ matrix.systems }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            systems: x86_64-linux riscv64-linux x86_64-freebsd aarch64-freebsd
+          - runner: ubuntu-24.04-arm
+            systems: aarch64-linux
+          - runner: macos-latest
+            systems: aarch64-darwin
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: ./
+        with:
+          url: ${{ vars.XILO_URL }}
+          cache: ${{ vars.XILO_CACHE }}
+          token: ${{ secrets.XILO_TOKEN }}
+          push: "true"
+      - name: build
+        env:
+          SYSTEMS: ${{ matrix.systems }}
+        run: |
+          set -euo pipefail
+          installables=()
+          for system in $SYSTEMS; do
+            installables+=(".#packages.${system}.default" ".#packages.${system}.xilo-cli")
+          done
+          nix build --no-link -L "${installables[@]}"

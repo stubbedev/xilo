@@ -63,6 +63,23 @@ extra-trusted-public-keys = localhost/myteam/mycache-1:<public-key>
 Prebuilt binaries, the Nix flake, and the NixOS and home-manager modules are covered in
 [Install](docs/install.md).
 
+### Nix binary cache
+
+Every release is built for `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`,
+`riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd` and pushed to a public xilo
+cache, so a flake pinned to a release tag (`github:stubbedev/xilo/<tag>`) installs
+without compiling anything:
+
+```nix
+nix.settings = {
+  extra-substituters = [ "https://xilos.dev/c/stubbedev/main" ];
+  extra-trusted-public-keys = [ "xilos.dev/stubbedev/main-1:397R6S49v/FSvP+mZ3HlKrVN1KXhgzHIEIHxA/UuG6Y=" ];
+};
+```
+
+`nix run` and `nix profile install` against the flake offer the cache on their own,
+through its `nixConfig`.
+
 ## Screenshots
 
 <table>

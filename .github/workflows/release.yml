@@ -18,6 +18,8 @@ jobs:
           - { goos: linux, goarch: arm64 }
           - { goos: linux, goarch: riscv64 }
           - { goos: darwin, goarch: arm64 }
+          - { goos: freebsd, goarch: amd64 }
+          - { goos: freebsd, goarch: arm64 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
