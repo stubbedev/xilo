@@ -73,7 +73,7 @@
       inherit pkgs;
     };
     # Client CLI only (push/watch/login/use/…), no `xilo serve`, no admin
-    # dashboard. Builds anywhere Go builds.
+    # dashboard. Builds on every OS Nix runs on (`just platforms-check`).
     xilo-cli = mkXilo {
       client = true;
       inherit pkgs;

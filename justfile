@@ -119,6 +119,21 @@ toolchain-check:
     [ "$drift" -eq 0 ] && echo "every Go pin matches go.mod (${want})"
     exit "$drift"
 
+# Every OS Nix runs on, full binary and client alike: vet compiles the
+# tests too, so a platform-specific symbol in a shared file fails here and
+# not on a user's machine.
+platforms := "linux darwin freebsd"
+
+platforms-check: generate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for os in {{platforms}}; do
+        for tags in "" noserver; do
+            GOOS="$os" go vet -tags "$tags" ./...
+        done
+    done
+    echo "vetted on {{platforms}}"
+
 # Strict read-only schema check (what CI runs on PRs).
 schema-check:
     #!/usr/bin/env bash
@@ -189,7 +204,7 @@ coverage:
     }
 
 # Everything CI checks.
-check: lint test schema-check toolchain-check nix-check brand-check action-check coverage
+check: lint test platforms-check schema-check toolchain-check nix-check brand-check action-check coverage
 
 # Syntax-check the GitHub Action's scripts.
 action-check:
