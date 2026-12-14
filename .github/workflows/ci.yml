@@ -46,8 +46,8 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
       - uses: ./
         with:
-          url: https://xilos.dev
-          cache: stubbedev/main
+          url: ${{ vars.XILO_URL }}
+          cache: ${{ vars.XILO_CACHE }}
       # Admin CSS is generated (not committed) and embedded via go:embed.
       - name: build admin CSS
         run: |
@@ -322,8 +322,8 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
       - uses: ./
         with:
-          url: https://xilos.dev
-          cache: stubbedev/main
+          url: ${{ vars.XILO_URL }}
+          cache: ${{ vars.XILO_CACHE }}
       - name: build admin CSS
         run: |
           ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
@@ -349,8 +349,8 @@ jobs:
 
       - uses: ./
         with:
-          url: https://xilos.dev
-          cache: stubbedev/main
+          url: ${{ vars.XILO_URL }}
+          cache: ${{ vars.XILO_CACHE }}
 
       # Inline `just sync-vendor-hash` (no just on the runner). Re-pins
       # nix/package.nix's vendorHash against the current go.mod/go.sum: the sentinel

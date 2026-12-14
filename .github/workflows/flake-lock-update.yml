@@ -36,8 +36,8 @@ jobs:
           gc-max-store-size-linux: 5G
       - uses: ./
         with:
-          url: https://xilos.dev
-          cache: stubbedev/main
+          url: ${{ vars.XILO_URL }}
+          cache: ${{ vars.XILO_CACHE }}
       - name: nix flake update
         run: |
           set -euo pipefail

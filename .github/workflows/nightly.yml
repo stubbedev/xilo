@@ -60,8 +60,8 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
       - uses: ./
         with:
-          url: https://xilos.dev
-          cache: stubbedev/main
+          url: ${{ vars.XILO_URL }}
+          cache: ${{ vars.XILO_CACHE }}
       - name: build admin CSS
         run: |
           ./scripts/install-tailwind.sh /usr/local/bin/tailwindcss
