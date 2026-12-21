@@ -62,7 +62,7 @@ func TestDetachPushSpawnsAndReturns(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "recorded")
 	script := filepath.Join(dir, "fake-xilo")
-	body := "#!/bin/sh\n{ echo \"args: $*\"; echo \"marker: $" + detachEnv + "\"; echo \"token: $XILO_TOKEN\"; } > " + out + "\n"
+	body := "#!/bin/sh\n{ echo \"args: $*\"; echo \"marker: $" + detachEnv + "\"; echo \"token: $XILO_TOKEN\"; } > " + out + ".tmp && mv " + out + ".tmp " + out + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
