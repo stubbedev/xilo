@@ -15,7 +15,7 @@ const watchSettle = 100 * time.Millisecond
 func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error) {
 	w, err := fsd.New(
 		fsd.WithBaseDir(storeDir),
-		fsd.WithPaths("*.lock"),
+		fsd.WithPaths("*"),
 		fsd.WithKinds(fsd.Create, fsd.Delete),
 	)
 	if err != nil {
