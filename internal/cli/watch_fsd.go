@@ -39,8 +39,9 @@ func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error
 	on.watching()
 
 	handleError := func(err error) error {
-		if errors.Is(err, fsd.ErrOverflow) {
-			fmt.Fprintf(os.Stderr, "xilo watch: the kernel queue for %s overflowed; rescanning the store for what it dropped\n", storeDir)
+		var dropped *fsd.DroppedErrorsError
+		if errors.Is(err, fsd.ErrOverflow) || errors.As(err, &dropped) {
+			fmt.Fprintf(os.Stderr, "xilo watch: the watcher for %s dropped events; rescanning the store for what it dropped\n", storeDir)
 			return nil
 		}
 		return fmt.Errorf("watch %s: %w", storeDir, err)
