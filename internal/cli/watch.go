@@ -102,21 +102,6 @@ store.`,
 
 const lockSuffix = ".lock"
 
-func wakeOnDone(ctx context.Context, storeDir string, wake func() error) (stop func()) {
-	woken := make(chan struct{})
-	stopWake := context.AfterFunc(ctx, func() {
-		defer close(woken)
-		if err := wake(); err != nil {
-			panic(fmt.Sprintf("xilo watch: wake the watcher of %s: %v", storeDir, err))
-		}
-	})
-	return func() {
-		if !stopWake() {
-			<-woken
-		}
-	}
-}
-
 func storePath(storeDir, base string) (string, bool) {
 	if !narinfo.ValidStoreName(base) {
 		return "", false

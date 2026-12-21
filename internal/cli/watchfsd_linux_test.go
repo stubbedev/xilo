@@ -59,27 +59,42 @@ func TestWatchStoreRescansWhatAnInotifyOverflowDropped(t *testing.T) {
 	}
 
 	burst := queueLimit + 64
-	for i := range burst {
-		realise(t, dir, storeName(fmt.Sprintf("burst-%d", i)))
+	names := make([]string, burst)
+	for i := range names {
+		names[i] = storeName(fmt.Sprintf("burst-%d", i))
+		realise(t, dir, names[i])
 	}
 	close(release)
 
-	missing := func() []string {
+	missing := func() (int, string) {
 		mu.Lock()
 		defer mu.Unlock()
-		var gone []string
-		for i := range burst {
-			if name := storeName(fmt.Sprintf("burst-%d", i)); !reported[name] {
-				gone = append(gone, name)
+		count := 0
+		example := ""
+		for _, name := range names {
+			if !reported[name] {
+				if example == "" {
+					example = name
+				}
+				count++
 			}
 		}
-		return gone
+		return count, example
 	}
-	for wait := time.After(30 * time.Second); len(missing()) > 0; {
+	waitFor := max(30*time.Second, time.Duration(burst)*100*time.Microsecond)
+	for wait := time.After(waitFor); ; {
+		if count, _ := missing(); count == 0 {
+			break
+		}
 		select {
 		case <-wait:
-			gone := missing()
-			t.Fatalf("%d of %d paths never reported after the queue overflowed, e.g. %s", len(gone), burst, gone[0])
+			count, example := missing()
+			select {
+			case err := <-done:
+				t.Fatalf("watchStore returned %v; %d of %d paths never reported", err, count, burst)
+			default:
+			}
+			t.Fatalf("%d of %d paths never reported after the queue overflowed, e.g. %s", count, burst, example)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

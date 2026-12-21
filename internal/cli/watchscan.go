@@ -104,17 +104,6 @@ func (s *storeScan) finish(onValid func(path string)) error {
 	return nil
 }
 
-func (s *storeScan) saw(name string) error {
-	if last, ok := s.present.Ptr(name); ok {
-		*last = s.epoch
-		return nil
-	}
-	if err := s.present.Set(name, s.epoch); err != nil {
-		return fmt.Errorf("record %s/%s: %w", s.storeDir, name, err)
-	}
-	return nil
-}
-
 func (s *storeScan) forgetUnlisted() error {
 	var gone []string
 	for name, epoch := range s.present.All() {

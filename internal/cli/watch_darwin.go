@@ -8,8 +8,6 @@ import (
 )
 
 const (
-	eventsOpenFlags = syscall.O_EVTONLY
-
 	direntIno    = unsafe.Offsetof(syscall.Dirent{}.Ino)
 	direntNamlen = unsafe.Offsetof(syscall.Dirent{}.Namlen)
 	direntMax    = int(unsafe.Sizeof(syscall.Dirent{}))
