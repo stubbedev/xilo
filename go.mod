@@ -16,7 +16,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/cobra v1.10.2
-	github.com/stubbedev/fsd v0.0.0-20261221160705-c1a038c8ce9e
+	github.com/stubbedev/fsd v0.0.0-20261221185545-de9c7ed451b0
 	github.com/stubbedev/memory-go v0.6.1
 	github.com/templui/templui v1.13.4
 	golang.org/x/crypto v0.61.0
