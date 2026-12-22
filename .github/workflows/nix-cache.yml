@@ -24,8 +24,6 @@ jobs:
             systems: x86_64-linux riscv64-linux x86_64-freebsd aarch64-freebsd
           - runner: ubuntu-24.04-arm
             systems: aarch64-linux
-          - runner: macos-latest
-            systems: aarch64-darwin
     steps:
       - uses: actions/checkout@v7
         with:
