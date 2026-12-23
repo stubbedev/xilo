@@ -18,15 +18,21 @@ const escape = "\x1b]52;c;ZXZpbA==\x07"
 
 func jsonServer(t *testing.T, answers map[string]any) *httptest.Server {
 	t.Helper()
+	bodies := make(map[string][]byte, len(answers))
+	for path, answer := range answers {
+		body, err := json.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodies[path] = body
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		answer, ok := answers[r.URL.Path]
+		body, ok := bodies[r.URL.Path]
 		if !ok {
 			http.Error(w, "no such thing "+escape, http.StatusTeapot)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(answer); err != nil {
-			t.Error(err)
-		}
+		w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
