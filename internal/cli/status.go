@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/push"
 )
 
 // statusCmd answers "what is this machine set up to do?" in one screen.
@@ -88,7 +88,7 @@ func serverHealth(ctx context.Context, url string) string {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return styleWarn("unhealthy: " + resp.Status)
+		return styleWarn("unhealthy: " + push.Printable(resp.Status))
 	}
 	return styleOK("reachable")
 }
@@ -101,12 +101,12 @@ func statusIdentity(row func(string, string), url, token string) {
 		row("identity", styleWarn("token rejected: "+err.Error()))
 		return
 	}
-	scope := who.Cache
+	scope := push.Printable(who.Cache)
 	if scope == "" {
 		scope = styleWarn("instance root (no cache scope)")
 	}
-	row("identity", fmt.Sprintf("%s → %s", styleAccent(who.Token), scope))
-	row("perms", strings.Join(displayPerms(who), ", ")+"   "+expiryNote(who.Expires))
+	row("identity", fmt.Sprintf("%s → %s", styleAccent(push.Printable(who.Token)), scope))
+	row("perms", push.Printable(strings.Join(displayPerms(who), ", "))+"   "+expiryNote(who.Expires))
 }
 
 // displayPerms collapses the three management perms back into the single
@@ -157,8 +157,13 @@ func statusCache(ctx context.Context, row func(string, string), url, cache, toke
 // cache: a substituter line in the managed block, and a netrc entry for
 // private pulls. Both are written by `xilo use` and invisible afterwards.
 func statusLocalNix(row func(string, string), url, cache string) {
-	body, _ := os.ReadFile(filepath.Join(configDir(), "nix", "nix.conf"))
-	subs, keys := parseManagedBlock(string(body))
+	body, err := readIfExists(nixConfPath())
+	if err != nil {
+		row("nix.conf", styleWarn(err.Error()))
+		return
+	}
+	block := parseManagedBlock(body)
+	subs, keys := block.substituters(), block.keys()
 	switch {
 	case len(subs) == 0:
 		row("nix.conf", styleDim("no xilo substituters — run `xilo use <account>/<cache>`"))
@@ -168,12 +173,13 @@ func statusLocalNix(row func(string, string), url, cache string) {
 		row("nix.conf", styleOK(fmt.Sprintf("%d substituter(s), %d trusted key(s)", len(subs), len(keys))))
 	}
 
-	host := hostOf(url)
-	netrc, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".netrc"))
+	server, _ := parseServer(url)
+	host := server.host
+	netrc, err := os.ReadFile(netrcPath())
 	switch {
 	case err != nil:
 		row("netrc", styleDim("no ~/.netrc — fine unless a cache you pull is private"))
-	case strings.Contains(string(netrc), "machine "+host+" "), strings.Contains(string(netrc), "machine "+host+"\n"):
+	case hasNetrcMachine(string(netrc), host):
 		row("netrc", styleOK("entry for "+host))
 	default:
 		row("netrc", styleWarn("no entry for "+host)+styleDim(" — private pulls will 401; run `xilo use <account>/<cache>`"))

@@ -2,11 +2,17 @@ package cli
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
+
+func sendsCleartext(server string) bool {
+	id, ok := parseServer(server)
+	return ok && id.scheme == "http" && id.host != "localhost" && !net.ParseIP(id.host).IsLoopback()
+}
 
 func loginCmd() *cobra.Command {
 	var token, name, cache string
@@ -37,8 +43,7 @@ func loginCmd() *cobra.Command {
 			p.URL = newURL
 			// A token sent over plain HTTP to a non-local host travels in
 			// cleartext (Authorization: Bearer). Warn; don't block (local dev).
-			if token != "" && strings.HasPrefix(p.URL, "http://") &&
-				!strings.Contains(p.URL, "localhost") && !strings.Contains(p.URL, "127.0.0.1") && !strings.Contains(p.URL, "[::1]") {
+			if token != "" && sendsCleartext(p.URL) {
 				fmt.Fprintln(os.Stderr, styleDim("warning: http:// sends your token in cleartext — use https:// for remote servers"))
 			}
 			if token != "" {

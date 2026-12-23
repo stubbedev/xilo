@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/push"
 )
 
 func tokenCmd() *cobra.Command {
@@ -21,7 +22,7 @@ func tokenCmd() *cobra.Command {
 
 func tokenCreateCmd() *cobra.Command {
 	var cache string
-	var push, pull, manage, admin bool
+	var canPush, canPull, manage, admin bool
 	var ttl time.Duration
 	c := &cobra.Command{
 		Use:   "create <name>",
@@ -29,10 +30,10 @@ func tokenCreateCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var perms []string
-			if push {
+			if canPush {
 				perms = append(perms, "push")
 			}
-			if pull {
+			if canPull {
 				perms = append(perms, "pull")
 			}
 			if manage {
@@ -94,8 +95,8 @@ func tokenCreateCmd() *cobra.Command {
 			if t.Account != "" {
 				scope = t.Account + "/" + scope
 			}
-			fmt.Printf("%s token %s (id=%d) perms=%s scope=%s\n\n", styleOK("created"), styleAccent(t.Name), t.ID, strings.Join(perms, ","), scope)
-			fmt.Printf("  %s\n\n", styleAccent(secret))
+			fmt.Printf("%s token %s (id=%d) perms=%s scope=%s\n\n", styleOK("created"), styleAccent(push.Printable(t.Name)), t.ID, strings.Join(perms, ","), push.Printable(scope))
+			fmt.Printf("  %s\n\n", styleAccent(push.Printable(secret)))
 			fmt.Println(styleDim("Store it now — it is not recoverable."))
 			fmt.Println("Push:  export XILO_TOKEN=<secret>")
 			fmt.Println("Pull:  add to ~/.netrc:  machine <host> login xilo password <secret>")
@@ -103,8 +104,8 @@ func tokenCreateCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&cache, "cache", "", "the single cache this token is valid for, <account>/<cache> (required unless --admin)")
-	c.Flags().BoolVar(&push, "push", false, "grant push")
-	c.Flags().BoolVar(&pull, "pull", false, "grant pull")
+	c.Flags().BoolVar(&canPush, "push", false, "grant push")
+	c.Flags().BoolVar(&canPull, "pull", false, "grant pull")
 	c.Flags().BoolVar(&manage, "manage", false, "grant create/configure/destroy on that one cache")
 	c.Flags().BoolVar(&admin, "admin", false, "grant instance-wide management (root — every cache, token and account)")
 	c.Flags().DurationVar(&ttl, "ttl", 0, "expire the token after this long (e.g. 720h); 0 = never")
@@ -156,8 +157,8 @@ func tokenListCmd() *cobra.Command {
 					scope = t.Account + "/" + scope
 				}
 				trows = append(trows, []string{
-					strconv.FormatInt(t.ID, 10), t.Name, state,
-					strings.Join(t.Perms, ","), scope, exp,
+					strconv.FormatInt(t.ID, 10), push.Printable(t.Name), state,
+					push.Printable(strings.Join(t.Perms, ",")), push.Printable(scope), exp,
 				})
 			}
 			fmt.Println(renderTable([]string{"ID", "NAME", "STATUS", "PERMS", "SCOPE", "EXPIRES"}, trows))

@@ -1,12 +1,7 @@
 // Package cli builds xilo's cobra command tree.
 package cli
 
-import (
-	"os"
-	"path/filepath"
-
-	"github.com/spf13/cobra"
-)
+import "github.com/spf13/cobra"
 
 var configPath string
 
@@ -18,31 +13,12 @@ func Root() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().StringVar(&configPath, "config", defaultConfig(),
-		"path to config YAML (env XILO_CONFIG)")
+	root.PersistentFlags().StringVar(&configPath, "config", "",
+		"path to config YAML (env XILO_CONFIG; default: the first of ./"+localConfigFile+", the user's and "+systemConfigFile+")")
 	root.AddCommand(
 		serveCmd(), pushCmd(), watchCmd(),
 		loginCmd(), useCmd(), statusCmd(),
 		cacheCmd(), tokenCmd(), gcCmd(), fsckCmd(),
 	)
 	return root
-}
-
-func defaultConfig() string {
-	if v := os.Getenv("XILO_CONFIG"); v != "" {
-		return v
-	}
-	if _, err := os.Stat("xilo.yaml"); err == nil {
-		return "xilo.yaml"
-	}
-	// XDG user config (used by the home-manager module).
-	userConfig := filepath.Join(configDir(), "xilo", "xilo.yaml")
-	if _, err := os.Stat(userConfig); err == nil {
-		return userConfig
-	}
-	// System-wide fallback (used by the NixOS module and other service installs).
-	if _, err := os.Stat("/etc/xilo/xilo.yaml"); err == nil {
-		return "/etc/xilo/xilo.yaml"
-	}
-	return "xilo.yaml"
 }

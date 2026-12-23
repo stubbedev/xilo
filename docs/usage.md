@@ -155,7 +155,7 @@ Client commands:
 | command | purpose |
 |---|---|
 | `xilo login <url>` | save a server profile (`--token`, `--name`, `--cache`, `--default`) |
-| `xilo use <account>/<cache>` | write `nix.conf` and netrc (`--default`, `--remove`) |
+| `xilo use <account>/<cache>` | write `nix.conf` and netrc, replacing a rotated key or token (`--default`, `--remove`) |
 | `xilo push [account/cache] <path>...` | push paths or a closure (`--jobs`, `--dry-run`, `--quiet`, `--detach`) |
 | `xilo watch <account>/<cache>` | push newly built store paths (Linux, macOS, FreeBSD; `--store`, `--catch-up`) |
 | `xilo status` | profile, token, scope, perms, expiry, `nix.conf` and netrc state |

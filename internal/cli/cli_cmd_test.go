@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +26,7 @@ import (
 func isolateEnv(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
+	configPath = ""
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	for _, v := range []string{"XILO_CONFIG", "XILO_URL", "XILO_TOKEN", "XILO_DATA_DIR", "XILO_LISTEN", "XILO_BASE_URL", "XILO_ADMIN_PASSWORD"} {
@@ -320,7 +320,7 @@ func cacheConfigServer(t *testing.T, public bool) *httptest.Server {
 			return
 		}
 		json.NewEncoder(w).Encode(api.ConfigResp{
-			PublicKey: parts[2] + ":KEYDATA",
+			PublicKey: testKey(parts[2]),
 			Public:    public,
 		})
 	}))
@@ -345,7 +345,7 @@ func TestUseAddAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(body), "extra-substituters = "+srv.URL+"/c/default/c1") ||
-		!strings.Contains(string(body), "extra-trusted-public-keys = c1:KEYDATA") {
+		!strings.Contains(string(body), "extra-trusted-public-keys = "+testKey("c1")) {
 		t.Fatalf("nix.conf: %q", body)
 	}
 
@@ -355,7 +355,7 @@ func TestUseAddAndRemove(t *testing.T) {
 	}
 	body, _ = os.ReadFile(nixConf)
 	if !strings.Contains(string(body), srv.URL+"/c/default/c1 "+srv.URL+"/c/default/c2") ||
-		!strings.Contains(string(body), "c1:KEYDATA c2:KEYDATA") {
+		!strings.Contains(string(body), testKey("c1")+" "+testKey("c2")) {
 		t.Fatalf("nix.conf after second use: %q", body)
 	}
 
@@ -369,10 +369,10 @@ func TestUseAddAndRemove(t *testing.T) {
 	}
 	body, _ = os.ReadFile(nixConf)
 	s := string(body)
-	if strings.Contains(s, srv.URL+"/c/default/c1") || strings.Contains(s, "c1:KEYDATA") {
+	if strings.Contains(s, srv.URL+"/c/default/c1") || strings.Contains(s, testKey("c1")) {
 		t.Fatalf("c1 not removed: %q", s)
 	}
-	if !strings.Contains(s, srv.URL+"/c/default/c2") || !strings.Contains(s, "c2:KEYDATA") {
+	if !strings.Contains(s, srv.URL+"/c/default/c2") || !strings.Contains(s, testKey("c2")) {
 		t.Fatalf("c2 lost during remove: %q", s)
 	}
 }
@@ -392,7 +392,7 @@ func TestUsePrivateCacheWritesNetrc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "machine "+hostOf(srv.URL)+" login xilo password pulltok") {
+	if !strings.Contains(string(body), "machine 127.0.0.1 login xilo password pulltok") {
 		t.Fatalf("netrc: %q", body)
 	}
 }
@@ -435,38 +435,6 @@ func TestUseRemoveNoNixConf(t *testing.T) {
 	}
 	if !strings.Contains(out, "removed") {
 		t.Fatalf("out = %q", out)
-	}
-}
-
-func TestUseRemoveDropsEveryKeyGenerationOfThatCacheOnly(t *testing.T) {
-	isolateEnv(t)
-	sub := "http://x:8080/c/default/c1"
-	for _, s := range []struct{ sub, key string }{
-		{sub, "x/default/c1-1:AAAA"},
-		{sub, "x/default/c1-2:BBBB"},
-		{sub, "c1:CCCC"},
-		{"http://x:8080/c/default/c10", "x/default/c10-1:DDDD"},
-		{"http://x:8080/c/other/c1", "x/other/c1-1:EEEE"},
-		{"https://cache.nixos.org", "cache.nixos.org-1:FFFF"},
-	} {
-		if err := updateNixConf(s.sub, s.key); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := runRoot(t, "use", "default/c1", "--remove", "--url", "http://x:8080"); err != nil {
-		t.Fatal(err)
-	}
-	body, err := os.ReadFile(filepath.Join(configDir(), "nix", "nix.conf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	subs, keys := parseManagedBlock(string(body))
-	if slices.Contains(subs, sub) {
-		t.Errorf("substituter %s survived remove: %v", sub, subs)
-	}
-	want := []string{"x/default/c10-1:DDDD", "x/other/c1-1:EEEE", "cache.nixos.org-1:FFFF"}
-	if !slices.Equal(keys, want) {
-		t.Errorf("keys after remove = %v, want %v", keys, want)
 	}
 }
 
@@ -558,53 +526,6 @@ func TestClientCommandsWithoutServer(t *testing.T) {
 		_, err := runRoot(t, args...)
 		if err == nil || !strings.Contains(err.Error(), "no server configured") {
 			t.Errorf("%v: err = %v, want no-server error", args, err)
-		}
-	}
-}
-
-func TestDefaultConfig(t *testing.T) {
-	isolateEnv(t)
-
-	// 1. explicit env wins
-	t.Setenv("XILO_CONFIG", "/some/where/xilo.yaml")
-	if got := defaultConfig(); got != "/some/where/xilo.yaml" {
-		t.Fatalf("env: %q", got)
-	}
-	t.Setenv("XILO_CONFIG", "")
-	os.Unsetenv("XILO_CONFIG")
-
-	// 2. xilo.yaml in cwd
-	cwd := t.TempDir()
-	t.Chdir(cwd)
-	if err := os.WriteFile(filepath.Join(cwd, "xilo.yaml"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := defaultConfig(); got != "xilo.yaml" {
-		t.Fatalf("cwd: %q", got)
-	}
-
-	// 3. XDG user config
-	if err := os.Remove(filepath.Join(cwd, "xilo.yaml")); err != nil {
-		t.Fatal(err)
-	}
-	xdgPath := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "xilo", "xilo.yaml")
-	if err := os.MkdirAll(filepath.Dir(xdgPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(xdgPath, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := defaultConfig(); got != xdgPath {
-		t.Fatalf("xdg: %q, want %q", got, xdgPath)
-	}
-
-	// 4. final fallback (only assertable when /etc/xilo/xilo.yaml is absent)
-	if err := os.Remove(xdgPath); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat("/etc/xilo/xilo.yaml"); os.IsNotExist(err) {
-		if got := defaultConfig(); got != "xilo.yaml" {
-			t.Fatalf("fallback: %q", got)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/stubbedev/xilo/internal/push"
 	"gopkg.in/yaml.v3"
 )
 
@@ -73,12 +74,7 @@ func saveClientConfig(c clientConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(p, data, 0o600); err != nil { // contains tokens
-		return err
-	}
-	// WriteFile only applies the mode when creating the file; tighten an
-	// already-existing file that may have looser perms from an older version.
-	return os.Chmod(p, 0o600)
+	return push.WriteFileAtomic(p, data, secretFileMode)
 }
 
 // profileFlag is the shared --profile selector for client commands.

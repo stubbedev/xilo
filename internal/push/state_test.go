@@ -240,7 +240,7 @@ func TestWriteFileAtomicOverwrites(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f")
 	for _, body := range []string{"one", "two"} {
-		if err := WriteFileAtomic(path, []byte(body)); err != nil {
+		if err := WriteFileAtomic(path, []byte(body), stateFileMode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -257,7 +257,7 @@ func TestWriteFileAtomicOverwrites(t *testing.T) {
 		t.Fatalf("%d entries left, want 1: %v", len(entries), entries)
 	}
 	missing := filepath.Join(dir, "missing-subdir", "f")
-	if err := WriteFileAtomic(missing, []byte("x")); err == nil || !strings.Contains(err.Error(), missing) {
+	if err := WriteFileAtomic(missing, []byte("x"), stateFileMode); err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("writing into a missing directory: err = %v, want one naming %s", err, missing)
 	}
 }

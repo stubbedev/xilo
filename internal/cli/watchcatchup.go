@@ -55,7 +55,7 @@ func (f checkpointFile) load() (time.Time, bool, error) {
 }
 
 func (f checkpointFile) save(before time.Time) error {
-	if err := push.WriteFileAtomic(string(f), []byte(before.UTC().Format(time.RFC3339Nano)+"\n")); err != nil {
+	if err := push.WriteFileAtomic(string(f), []byte(before.UTC().Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
 		return fmt.Errorf("save the catch-up checkpoint: %w", err)
 	}
 	return nil

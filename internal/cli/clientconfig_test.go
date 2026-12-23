@@ -38,7 +38,7 @@ func authRecorder(t *testing.T) (*httptest.Server, func() []string) {
 		}
 		mu.Unlock()
 		if strings.HasSuffix(r.URL.Path, "/api/config") {
-			json.NewEncoder(w).Encode(api.ConfigResp{PublicKey: "priv:KEYDATA", Public: false})
+			json.NewEncoder(w).Encode(api.ConfigResp{PublicKey: testKey("priv"), Public: false})
 			return
 		}
 		http.Error(w, "not found", http.StatusNotFound)

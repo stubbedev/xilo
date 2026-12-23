@@ -13,7 +13,7 @@ import (
 func TestDetachArgs(t *testing.T) {
 	r := detachReq{cache: "acme/web", paths: []string{"/nix/store/a-x", "/nix/store/b-y"}, url: "http://srv", token: "sekret", jobs: 3}
 	args := detachArgs(r)
-	want := []string{"push", "acme/web", "/nix/store/a-x", "/nix/store/b-y", "--quiet", "--url", "http://srv", "--jobs", "3"}
+	want := []string{"push", "--quiet", "--url", "http://srv", "--jobs", "3", "--", "acme/web", "/nix/store/a-x", "/nix/store/b-y"}
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("args = %v, want %v", args, want)
 	}
@@ -88,7 +88,7 @@ func TestDetachPushSpawnsAndReturns(t *testing.T) {
 	if got == "" {
 		t.Fatal("detached child never ran")
 	}
-	if !strings.Contains(got, "args: push acme/web /nix/store/a-x --quiet --url http://srv") {
+	if !strings.Contains(got, "args: push --quiet --url http://srv -- acme/web /nix/store/a-x") {
 		t.Errorf("child argv wrong:\n%s", got)
 	}
 	if !strings.Contains(got, "marker: 1") {

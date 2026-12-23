@@ -3,16 +3,18 @@
 package cli
 
 import (
+	"fmt"
 	"log"
 	"os"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/stubbedev/xilo/internal/config"
 	"github.com/stubbedev/xilo/internal/server"
 	"github.com/stubbedev/xilo/internal/store"
 )
+
+const publishedPassword = "change-me"
 
 // bootstrapAdmin seeds the instance's superadmin ("admin") from the config/env
 // password on first run. Once any user exists the config value is ignored, so
@@ -24,8 +26,18 @@ import (
 // wearing both hats is the whole point of the hobbyist shape. A multi-tenant
 // instance — one taking signups — creates none: its tenants arrive by signing up.
 func bootstrapAdmin(db *store.DB, password string, selfService bool) error {
-	if db.UsersExist() || password == "" {
+	if password == "" {
 		return nil
+	}
+	if db.UsersExist() {
+		log.Printf("ignoring the configured admin password: it only seeds the first user, and this instance has users")
+		return nil
+	}
+	if password == publishedPassword {
+		return fmt.Errorf("the admin password is %q, the placeholder from old documentation: set one of your own", publishedPassword)
+	}
+	if err := store.ValidPassword(password); err != nil {
+		return fmt.Errorf("admin password: %w", err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -49,11 +61,11 @@ func serveCmd() *cobra.Command {
 		Use:   "serve",
 		Short: "Run the cache server",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(configPath)
+			cfg, err := loadConfig()
 			if err != nil {
 				return err
 			}
-			if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+			if err := os.MkdirAll(cfg.DataDir, dataDirMode); err != nil {
 				return err
 			}
 			db, err := openStore(cfg)

@@ -36,10 +36,19 @@ func NewLocal(root string) (*Local, error) {
 // against S3, and wants the same prefetch.
 func (l *Local) LatencyBound() bool { return l.network }
 
-func (l *Local) path(key string) string { return filepath.Join(l.root, filepath.FromSlash(key)) }
+func (l *Local) path(key string) (string, error) {
+	rel := filepath.FromSlash(key)
+	if !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("storage key %q leaves the storage root", key)
+	}
+	return filepath.Join(l.root, rel), nil
+}
 
 func (l *Local) Put(ctx context.Context, key string, r io.Reader) error {
-	dst := l.path(key)
+	dst, err := l.path(key)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -88,11 +97,19 @@ func (l *Local) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (l *Local) Open(key string) (*os.File, error) {
-	return os.Open(l.path(key))
+	path, err := l.path(key)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
 }
 
 func (l *Local) Has(ctx context.Context, key string) (bool, error) {
-	_, err := os.Stat(l.path(key))
+	path, err := l.path(key)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(path)
 	if err == nil {
 		return true, nil
 	}
@@ -103,7 +120,11 @@ func (l *Local) Has(ctx context.Context, key string) (bool, error) {
 }
 
 func (l *Local) Delete(ctx context.Context, key string) error {
-	err := os.Remove(l.path(key))
+	path, err := l.path(key)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

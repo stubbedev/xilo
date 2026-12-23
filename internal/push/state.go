@@ -89,7 +89,7 @@ func saveManifest(p chunk.Params, storeHash, narHash string, chunks []string) {
 		return
 	}
 	body := narHash + "\n" + strings.Join(chunks, "\n")
-	_ = WriteFileAtomic(filepath.Join(dir, storeHash), []byte(body))
+	_ = WriteFileAtomic(filepath.Join(dir, storeHash), []byte(body), stateFileMode)
 }
 
 // pruneState drops manifests older than manifestMaxAge, at most once a day
@@ -106,7 +106,7 @@ func pruneState(p chunk.Params) {
 	if os.MkdirAll(dir, 0o755) != nil {
 		return
 	}
-	_ = WriteFileAtomic(stamp, nil)
+	_ = WriteFileAtomic(stamp, nil, stateFileMode)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -186,8 +186,8 @@ func saveFilter(key, etag string, body []byte) {
 		return
 	}
 	path := filepath.Join(dir, key)
-	_ = WriteFileAtomic(path, body)
-	_ = WriteFileAtomic(path+".etag", []byte(etag))
+	_ = WriteFileAtomic(path, body, stateFileMode)
+	_ = WriteFileAtomic(path+".etag", []byte(etag), stateFileMode)
 }
 
 // touchFilter marks a revalidated (304) copy as fresh so the next push inside
@@ -214,17 +214,23 @@ func parseFilter(body []byte) *bloom.Filter {
 
 // ---- helpers ----
 
+const stateFileMode os.FileMode = 0o600
+
 // WriteFileAtomic writes via a temp file + rename so a killed process (or two
-// concurrent ones) can never leave a half-written file behind.
-func WriteFileAtomic(path string, data []byte) error {
+// concurrent ones) can never leave a half-written file behind, and nobody can
+// read the contents before they carry perm. A symlink keeps pointing where it
+// did; its target is what gets replaced.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	name := tmp.Name()
 	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	err = errors.Join(werr, cerr)
+	err = errors.Join(werr, tmp.Chmod(perm), tmp.Close())
 	if err == nil {
 		err = os.Rename(name, path)
 	}

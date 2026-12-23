@@ -14,6 +14,7 @@ import (
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
+	"github.com/stubbedev/xilo/internal/push"
 	"github.com/stubbedev/xilo/internal/storage"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -83,30 +84,29 @@ func cacheCmd() *cobra.Command {
 // a client machine with no saved login got a stray ./data/xilo.db from a
 // read-only command like `xilo cache list`.
 func localServer(cfg *config.Config) bool {
-	if cfg.Database.URL != "" || os.Getenv("XILO_DATA_DIR") != "" {
+	if cfg.Database.URL != "" || os.Getenv(config.EnvDataDir) != "" {
 		return true // Postgres or an env-configured deployment
 	}
 	if _, err := os.Stat(cfg.DBPath()); err == nil {
 		return true // the DB is already here
 	}
-	_, err := os.Stat(configPath) // a config file means "server lives here"
-	return err == nil
+	return configFile().path != "" // a config file means "server lives here"
 }
 
 // openDB opens the metadata DB directly for one-shot admin commands.
 // ponytail: rare manual op; busy_timeout covers the brief overlap with a
 // running server. Concurrent *pushes* all go through the single server process.
 func openDB() (*config.Config, *store.DB, error) {
-	cfg, err := config.Load(configPath)
+	cfg, err := loadConfig()
 	if err != nil {
 		return nil, nil, err
 	}
 	if !localServer(cfg) {
 		return nil, nil, fmt.Errorf("no xilo server on this machine (no %s, no %s). "+
 			"Manage a remote one with --server <url> or `xilo login <url>`, "+
-			"or run this where the server's config lives", configPath, cfg.DBPath())
+			"or run this where the server's config lives", localConfigFile, cfg.DBPath())
 	}
-	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.DataDir, dataDirMode); err != nil {
 		return nil, nil, err
 	}
 	db, err := openStore(cfg)
@@ -170,10 +170,10 @@ func cacheCreateCmd() *cobra.Command {
 }
 
 func printCacheCreated(baseURL, ref, pubkey string) {
-	fmt.Printf("%s cache %s\n\n", styleOK("created"), styleAccent(ref))
+	fmt.Printf("%s cache %s\n\n", styleOK("created"), styleAccent(push.Printable(ref)))
 	fmt.Println(styleDim("Add to nix.conf:"))
-	fmt.Printf("  substituters = %s/c/%s\n", baseURL, ref)
-	fmt.Printf("  trusted-public-keys = %s\n", pubkey)
+	fmt.Printf("  substituters = %s/c/%s\n", baseURL, push.Printable(ref))
+	fmt.Printf("  trusted-public-keys = %s\n", push.Printable(pubkey))
 }
 
 func cacheListCmd() *cobra.Command {
@@ -204,8 +204,8 @@ func cacheListCmd() *cobra.Command {
 			trows := make([][]string, 0, len(rows))
 			for _, ca := range rows {
 				trows = append(trows, []string{
-					ca.Account + "/" + ca.Name, visibility(ca.Public), ca.Storage,
-					strconv.Itoa(ca.Priority), ca.PubKey,
+					push.Printable(ca.Account + "/" + ca.Name), visibility(ca.Public), push.Printable(ca.Storage),
+					strconv.Itoa(ca.Priority), push.Printable(ca.PubKey),
 				})
 			}
 			fmt.Println(renderTable([]string{"CACHE", "VISIBILITY", "STORAGE", "PRIO", "PUBLIC KEY"}, trows))
@@ -263,14 +263,15 @@ func cacheInfoCmd() *cobra.Command {
 				d = api.CacheDetail{Cache: apiCacheRow(ca), Paths: st.Paths, Chunks: st.Chunks,
 					LogicalBytes: st.LogicalBytes, PhysicalBytes: st.PhysicalBytes}
 			}
-			fmt.Printf("name:        %s/%s\n", d.Account, d.Name)
+			name := push.Printable(d.Account + "/" + d.Name)
+			fmt.Printf("name:        %s\n", name)
 			fmt.Printf("visibility:  %s\n", visibility(d.Public))
-			fmt.Printf("storage:     %s\n", d.Storage)
+			fmt.Printf("storage:     %s\n", push.Printable(d.Storage))
 			fmt.Printf("priority:    %d\n", d.Priority)
 			fmt.Printf("retention:   %s\n", retentionStr(d.Retention))
 			fmt.Printf("max size:    %s\n", capStr(d.MaxBytes))
-			fmt.Printf("public key:  %s\n", d.PubKey)
-			fmt.Printf("substituter: %s/c/%s/%s\n", base, d.Account, d.Name)
+			fmt.Printf("public key:  %s\n", push.Printable(d.PubKey))
+			fmt.Printf("substituter: %s/c/%s\n", base, name)
 			fmt.Printf("paths:       %d\n", d.Paths)
 			fmt.Printf("chunks:      %d\n", d.Chunks)
 			fmt.Printf("logical:     %d bytes\n", d.LogicalBytes)
@@ -358,7 +359,7 @@ func cacheConfigureCmd() *cobra.Command {
 				}
 			}
 			fmt.Printf("updated %s: %s priority=%d retention=%s max=%s\n",
-				ca.Name, visibility(ca.Public), ca.Priority, retentionStr(ca.Retention), capStr(ca.MaxBytes))
+				push.Printable(ca.Name), visibility(ca.Public), ca.Priority, retentionStr(ca.Retention), capStr(ca.MaxBytes))
 			return nil
 		},
 	}
@@ -410,7 +411,7 @@ func cacheRotateCmd() *cobra.Command {
 				}
 				name, pubkey = nc.Ref(), nc.PubKey
 			}
-			fmt.Printf("rotated key for %s. Update trusted-public-keys everywhere:\n  %s\n", name, pubkey)
+			fmt.Printf("rotated key for %s. Update trusted-public-keys everywhere:\n  %s\n", push.Printable(name), push.Printable(pubkey))
 			return nil
 		},
 	}

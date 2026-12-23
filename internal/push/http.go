@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/chunk"
@@ -96,6 +97,13 @@ func transient(resp *http.Response, err error) bool {
 	return true
 }
 
+// The server advertises both; past these it is asking for the client's memory,
+// not for a faster push.
+const (
+	maxServerJobs   = 256
+	maxNarThreshold = 64 << 20
+)
+
 // loadConfig fetches the server's push config and populates the auto-derived
 // client fields (parallelism, NAR threshold, upstream keys). Returns the
 // chunking params to use.
@@ -113,17 +121,17 @@ func (c *Client) loadConfig(ctx context.Context) (chunk.Params, error) {
 		return chunk.Params{}, httpErr("get config", resp)
 	}
 	var cfg api.ConfigResp
-	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
-		return chunk.Params{}, err
+	if err := DecodeJSON(resp.Body, MaxJSONResp, &cfg); err != nil {
+		return chunk.Params{}, fmt.Errorf("get config: %w", err)
 	}
-	c.jobs = cfg.Parallelism
+	c.jobs = min(cfg.Parallelism, maxServerJobs)
 	if c.jobsOverride > 0 {
 		c.jobs = c.jobsOverride
 	}
 	if c.jobs < 1 {
 		c.jobs = 1
 	}
-	c.narThreshold = cfg.NarThreshold
+	c.narThreshold = min(cfg.NarThreshold, maxNarThreshold)
 	c.acceptZstd = cfg.AcceptZstd && c.enc != nil
 	c.hasFilter = cfg.ChunkFilter
 	c.upstreamKeys = cfg.UpstreamKeys
@@ -163,10 +171,31 @@ func (c *Client) missingReq(ctx context.Context, endpoint string, mreq api.Missi
 		return nil, httpErr(endpoint, resp)
 	}
 	var out api.MissingResp
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
+	if err := DecodeJSON(resp.Body, MaxJSONResp+int64(len(body)), &out); err != nil {
+		return nil, fmt.Errorf("%s: %w", endpoint, err)
 	}
-	return out.Missing, nil
+	return onlyAsked(endpoint, mreq.Hashes, out.Missing)
+}
+
+// onlyAsked holds the server to the question: every answer is one of the hashes
+// asked about, once. The push plan is keyed by them.
+func onlyAsked(endpoint string, asked, answered []string) ([]string, error) {
+	pending := make(map[string]bool, len(asked))
+	for _, h := range asked {
+		pending[h] = true
+	}
+	out := make([]string, 0, len(answered))
+	for _, h := range answered {
+		unseen, known := pending[h]
+		if !known {
+			return nil, fmt.Errorf("%s: server reported %q missing, which was not asked about", endpoint, h)
+		}
+		if unseen {
+			out = append(out, h)
+			pending[h] = false
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) putChunk(ctx context.Context, ch chunk.Chunk) error {
@@ -214,7 +243,7 @@ func (c *Client) putPath(ctx context.Context, p api.PathReq) error {
 	// so the caller can redo the path pessimistically instead of failing.
 	if resp.StatusCode == http.StatusConflict {
 		var out api.MissingResp
-		json.NewDecoder(io.LimitReader(resp.Body, maxJSONResp)).Decode(&out)
+		_ = DecodeJSON(resp.Body, MaxJSONResp, &out)
 		return &conflictErr{Missing: out.Missing}
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -223,8 +252,23 @@ func (c *Client) putPath(ctx context.Context, p api.PathReq) error {
 	return nil
 }
 
-// maxJSONResp bounds a JSON response body read into memory.
-const maxJSONResp = 1 << 20
+// MaxJSONResp bounds a fixed-shape JSON response.
+const MaxJSONResp = 1 << 20
+
+// DecodeJSON reads one JSON value from a server's response, refusing to hold
+// more than limit bytes of it.
+func DecodeJSON(body io.Reader, limit int64, v any) error {
+	bounded := &io.LimitedReader{R: body, N: limit}
+	err := json.NewDecoder(bounded).Decode(v)
+	switch {
+	case err == nil:
+		return nil
+	case bounded.N <= 0:
+		return fmt.Errorf("decode response: larger than %d bytes", limit)
+	default:
+		return fmt.Errorf("decode response: %w", err)
+	}
+}
 
 // conflictErr is put-path answering "these chunks aren't here".
 type conflictErr struct{ Missing []string }
@@ -283,5 +327,20 @@ func (c *Client) loadFilter(ctx context.Context) {
 
 func httpErr(what string, resp *http.Response) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return fmt.Errorf("%s: %s: %s", what, resp.Status, bytes.TrimSpace(b))
+	return fmt.Errorf("%s: %s: %s", what, Printable(resp.Status), Printable(strings.TrimSpace(string(b))))
+}
+
+// Printable makes text from a server, or named by another tenant, safe to write
+// to a terminal: escape sequences can hide output or set the clipboard.
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsPrint(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		default:
+			return -1
+		}
+	}, s)
 }

@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
+	"github.com/stubbedev/xilo/internal/push"
 	"github.com/stubbedev/xilo/internal/store"
 )
 
@@ -23,6 +25,10 @@ type apiClient struct {
 	token string
 	hc    *http.Client
 }
+
+// maxAPIResp bounds a management response. The largest lists every token or
+// cache on an instance.
+const maxAPIResp = 64 << 20
 
 func newAPIClient(url, token string) *apiClient {
 	return &apiClient{base: url, token: token, hc: &http.Client{Timeout: 5 * time.Minute}}
@@ -66,10 +72,12 @@ func (c *apiClient) do(method, path string, in, out any) error {
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
-		return fmt.Errorf("%s %s: %s", method, path, e.Error)
+		return fmt.Errorf("%s %s: %s", method, path, push.Printable(e.Error))
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		if err := push.DecodeJSON(resp.Body, maxAPIResp, out); err != nil {
+			return fmt.Errorf("%s %s: %w", method, path, err)
+		}
 	}
 	return nil
 }
@@ -84,7 +92,7 @@ func (c *apiClient) do(method, path string, in, out any) error {
 //
 // Exactly one of (apic) or (db) is returned non-nil.
 func adminTarget(serverFlag, tokenFlag string) (apic *apiClient, cfg *config.Config, db *store.DB, err error) {
-	cfg, err = config.Load(configPath)
+	cfg, err = loadConfig()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -93,7 +101,7 @@ func adminTarget(serverFlag, tokenFlag string) (apic *apiClient, cfg *config.Con
 		remoteURL = os.Getenv("XILO_URL")
 	}
 	if remoteURL == "" {
-		remoteURL = loadClientConfig().URL
+		remoteURL = activeProfile().URL
 	}
 	if serverFlag == "" {
 		// A configured Postgres URL or an existing SQLite file means we're on
@@ -136,16 +144,14 @@ func announceTarget(what string) {
 	fmt.Fprintln(os.Stderr, styleDim("xilo: acting on "+what))
 }
 
-// redactDSN strips credentials from a database URL before printing it.
+// redactDSN names a database without anything that could be a credential, which
+// a connection URL also accepts as query parameters.
 func redactDSN(dsn string) string {
-	scheme, rest, ok := strings.Cut(dsn, "://")
-	if !ok {
-		return dsn
+	u, err := neturl.Parse(dsn)
+	if err != nil || u.Host == "" {
+		return "(unprintable URL)"
 	}
-	if _, host, hasCreds := strings.Cut(rest, "@"); hasCreds {
-		return scheme + "://***@" + host
-	}
-	return dsn
+	return (&neturl.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
 // whoami asks the server to describe the token this client is using. It is the
@@ -180,6 +186,9 @@ func resolveRef(url, token, ref string) (string, error) {
 	}
 	if who.Account == "" {
 		return "", fmt.Errorf("this token is instance-wide, so it names no account — write the cache as <account>/%s", ref)
+	}
+	if !store.ValidSlug(who.Account) {
+		return "", fmt.Errorf("resolving cache %q: the server answered with a malformed account name %q", ref, who.Account)
 	}
 	return who.Account + "/" + name, nil
 }

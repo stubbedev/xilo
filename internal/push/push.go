@@ -561,7 +561,7 @@ func eachParallel[T any](items []T, jobs int, fn func(T) error) error {
 // ---- nix invocations ----
 
 func queryClosure(ctx context.Context, paths []string) ([]pathInfo, error) {
-	args := append([]string{"path-info", "--recursive", "--json"}, paths...)
+	args := append([]string{"path-info", "--recursive", "--json", "--"}, paths...)
 	out, err := exec.CommandContext(ctx, "nix", args...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("nix path-info: %w", cmdErr(err))

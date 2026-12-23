@@ -41,17 +41,16 @@ type detachReq struct {
 // here on purpose: argv is world-readable through ps, so it travels in the
 // child's environment instead.
 func detachArgs(r detachReq) []string {
-	args := make([]string, 0, len(r.paths)+6)
-	args = append(args, "push", r.cache)
-	args = append(args, r.paths...)
+	args := make([]string, 0, len(r.paths)+8)
 	// The child writes to a log file, so its progress bar would only add
 	// control characters; --url pins the server the parent already resolved,
 	// leaving the child independent of profile changes.
-	args = append(args, "--quiet", "--url", r.url)
+	args = append(args, "push", "--quiet", "--url", r.url)
 	if r.jobs > 0 {
 		args = append(args, "--jobs", strconv.Itoa(r.jobs))
 	}
-	return args
+	args = append(args, "--", r.cache)
+	return append(args, r.paths...)
 }
 
 func detachEnviron(token string) []string {
