@@ -40,17 +40,19 @@ func (g *chunkGuard) upload(id chunkID) (done func()) {
 func (g *chunkGuard) sweep(storage string, hashes []string) (claimed []string, done func()) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	var ids []chunkID
 	for _, h := range hashes {
 		if id := (chunkID{storage, h}); g.uploading[id] == 0 {
 			g.sweeping[id] = true
+			ids = append(ids, id)
 			claimed = append(claimed, h)
 		}
 	}
 	return claimed, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		for _, h := range claimed {
-			delete(g.sweeping, chunkID{storage, h})
+		for _, id := range ids {
+			delete(g.sweeping, id)
 		}
 		g.released.Broadcast()
 	}

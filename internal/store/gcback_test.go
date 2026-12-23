@@ -1,6 +1,12 @@
 package store
 
-import "testing"
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stubbedev/xilo/internal/storage"
+)
 
 // A re-upload of an existing chunk replaces the bytes at the key, so the row
 // must carry the new frame's sizes: the zstd transfer path sums csize into its
@@ -48,5 +54,37 @@ func TestChunkRowsBack(t *testing.T) {
 	}
 	if back["c"] {
 		t.Error("absent chunk reported back")
+	}
+}
+
+func TestSweepReleasesEveryChunkItClaimed(t *testing.T) {
+	db := openTest(t)
+	st, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := []string{"a", "back", "c"}
+	byHash := map[string]ChunkRef{}
+	for _, h := range gone {
+		byHash[h] = ChunkRef{Hash: h, Key: h}
+	}
+	if err := db.PutChunk(DefaultStorage, "back", 1, 1, "back", 1); err != nil {
+		t.Fatal(err)
+	}
+	swept, err := db.sweepBlobs(t.Context(), st, DefaultStorage, gone, byHash)
+	if err != nil || !slices.Equal(swept, []string{"a", "c"}) {
+		t.Fatalf("swept %v, %v", swept, err)
+	}
+	for _, h := range gone {
+		released := make(chan struct{})
+		go func() {
+			defer close(released)
+			db.UploadingChunk(DefaultStorage, h)()
+		}()
+		select {
+		case <-released:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("an upload of %q still waits for a finished sweep", h)
+		}
 	}
 }
