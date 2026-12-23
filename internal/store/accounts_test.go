@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"testing"
 )
@@ -117,7 +116,7 @@ func TestUserAccountsAndMembers(t *testing.T) {
 	}
 }
 
-func TestListAccountCachesAndStorage(t *testing.T) {
+func TestListAccountCaches(t *testing.T) {
 	db := openTest(t)
 	c1, err := db.CreateCache("acme", "one", true, 40)
 	if err != nil {
@@ -136,14 +135,6 @@ func TestListAccountCachesAndStorage(t *testing.T) {
 	}
 	if list, err := db.ListAccountCaches(99999); err != nil || len(list) != 0 {
 		t.Fatalf("ListAccountCaches empty: %v %v", list, err)
-	}
-
-	if err := db.SetCacheStorage(c1.ID, "bulk"); err != nil {
-		t.Fatalf("SetCacheStorage: %v", err)
-	}
-	got, err := db.GetCacheByID(context.Background(), c1.ID)
-	if err != nil || got.Storage != "bulk" {
-		t.Fatalf("storage not applied: %+v %v", got, err)
 	}
 }
 

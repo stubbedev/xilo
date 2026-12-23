@@ -224,12 +224,25 @@ func (db *DB) RevokeToken(id int64) error {
 	})
 }
 
-const liveTokenQuery = `SELECT ` + tokenCols + tokenFrom + `WHERE t.hash=?`
+const tokenByHashQuery = `SELECT ` + tokenCols + tokenFrom + `WHERE t.hash=?`
+
+// TokenByHash fetches a token by the hash of its secret (see HashToken),
+// whether or not it is still live.
+func (db *DB) TokenByHash(hash string) (*Token, error) {
+	t, err := scanToken(db.r.QueryRow(tokenByHashQuery, hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return t, err
+}
+
+// Live reports whether the token still grants anything.
+func (t *Token) Live(now int64) bool { return !t.Revoked && !t.Expired(now) }
 
 // lookupLive fetches a live (not revoked/expired) token by secret.
 func (db *DB) lookupLive(secret string, now int64) (*Token, bool) {
-	t, err := scanToken(db.r.QueryRow(liveTokenQuery, db.HashToken(secret)))
-	if err != nil || t.Revoked || t.Expired(now) {
+	t, err := db.TokenByHash(db.HashToken(secret))
+	if err != nil || !t.Live(now) {
 		return nil, false
 	}
 	return t, true
@@ -246,14 +259,9 @@ func (db *DB) TokenBySecret(secret string, now int64) (*Token, bool) {
 	return db.lookupLive(secret, now)
 }
 
-// Authorize reports whether the secret grants perm on account/cache. A single
-// indexed read on the pool — cheap enough to run per request, and revocation
-// is always seen because there is no cache to invalidate.
-func (db *DB) Authorize(secret, account, cache, perm string, now int64) bool {
-	t, ok := db.lookupLive(secret, now)
-	if !ok {
-		return false
-	}
+// Allows reports whether the token grants perm on account/cache. It does not
+// ask whether the token is live.
+func (t *Token) Allows(perm, account, cache string) bool {
 	return slices.Contains(t.Perms, perm) && t.allowsCache(account, cache)
 }
 
@@ -306,8 +314,5 @@ func (db *DB) AuthorizeNS(secret, account, cache, perm string, now int64) bool {
 	if !ok {
 		return false
 	}
-	if slices.Contains(t.Perms, PermAdmin) {
-		return true
-	}
-	return slices.Contains(t.Perms, perm) && t.allowsCache(account, cache)
+	return slices.Contains(t.Perms, PermAdmin) || t.Allows(perm, account, cache)
 }

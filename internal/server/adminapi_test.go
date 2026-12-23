@@ -27,7 +27,7 @@ func apiReq(t *testing.T, ts *httptest.Server, method, path, token string, in an
 		t.Fatal(err)
 	}
 	if token != "" {
-		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestAdminAPI(t *testing.T) {
 		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("revoke: %d", resp.StatusCode)
 		}
-		if db.Authorize(ct.Secret, "default", "any", store.PermPush, 0) {
+		if _, ok := db.TokenBySecret(ct.Secret, 0); ok {
 			t.Fatal("revoked token still authorizes")
 		}
 	})

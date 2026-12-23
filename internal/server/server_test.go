@@ -68,7 +68,7 @@ func put(t testing.TB, ts *httptest.Server, path string, body []byte, token stri
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPut, ts.URL+path, bytes.NewReader(body))
 	if token != "" {
-		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -329,7 +329,7 @@ func TestAuthGating(t *testing.T) {
 	}
 	// private pull with pull token → 200
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+api.Link(api.RouteCacheInfo, "default", "priv"), nil)
-	req.Header.Set(api.HeaderAuthorization, "Bearer "+pullTok)
+	req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+pullTok)
 	resp, _ = http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("pull-token private pull want 200, got %d", resp.StatusCode)

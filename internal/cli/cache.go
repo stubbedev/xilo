@@ -150,14 +150,9 @@ func cacheCreateCmd() *cobra.Command {
 			if _, ok := cfg.StorageMap()[st]; !ok {
 				return fmt.Errorf("unknown storage backend %q", st)
 			}
-			ca, err := db.CreateCache(ns, name, !private, priority)
+			ca, err := db.AddCache(store.CacheSpec{Account: ns, Name: name, Storage: st, Public: !private, Priority: priority})
 			if err != nil {
 				return err
-			}
-			if st != ca.Storage {
-				if err := db.SetCacheStorage(ca.ID, st); err != nil {
-					return err
-				}
 			}
 			printCacheCreated(cfg.BaseURL, ca.Ref(), ca.PubKey)
 			return nil

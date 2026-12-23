@@ -48,6 +48,7 @@ type Server struct {
 	stepUps     *attemptLimiter
 	niCache     *narinfoCache // rendered+signed narinfo bodies
 	cacheRows   *versioned[cacheRef, *store.Cache]
+	tokenRows   *versioned[string, *store.Token] // by hash of the secret
 	narinfos    *versioned[pathRef, narinfoEnt]
 	absent      *versioned[pathRef, struct{}]
 	narPlans    *versioned[pathRef, *narPlan]
@@ -123,6 +124,7 @@ func New(cfg *config.Config, db *store.DB, sts map[string]storage.Storage) (*Ser
 		stepUps:     newAttemptLimiter(),
 		niCache:     newNarinfoCache(narinfoCacheBytes),
 		cacheRows:   newVersioned[cacheRef, *store.Cache](1024),
+		tokenRows:   newVersioned[string, *store.Token](1024),
 		narinfos:    newVersioned[pathRef, narinfoEnt](narinfoCacheBytes),
 		absent:      newVersioned[pathRef, struct{}](32768),
 		narPlans:    newVersioned[pathRef, *narPlan](32768),

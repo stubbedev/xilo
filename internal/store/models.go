@@ -257,15 +257,6 @@ func (db *DB) UpdateCache(id int64, public bool, priority int, retention, maxByt
 	})
 }
 
-// SetCacheStorage assigns a cache's blob backend. Create-time only: moving an
-// existing cache between storages would strand its chunks.
-func (db *DB) SetCacheStorage(id int64, storage string) error {
-	return db.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE caches SET storage=? WHERE id=?`, storage, id)
-		return err
-	})
-}
-
 // GetCacheByID fetches a cache by row id.
 func (db *DB) GetCacheByID(ctx context.Context, id int64) (*Cache, error) {
 	row := db.r.QueryRowContext(ctx, `SELECT `+cacheCols+cacheFrom+`WHERE c.id=?`, id)

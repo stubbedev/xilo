@@ -8,7 +8,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/narinfo"
 	"github.com/stubbedev/xilo/internal/store"
 )
 
@@ -148,5 +151,70 @@ func TestRememberedAnswersFollowEveryWrite(t *testing.T) {
 	}
 	if got := statusOf(t, ts, narinfoPath); got != http.StatusForbidden {
 		t.Fatalf("narinfo of an account another process suspended: %d", got)
+	}
+}
+
+func TestARememberedTokenStillExpiresAndIsRevoked(t *testing.T) {
+	s, db, ts := newTestServer(t, false)
+	c, err := db.CreateCache("default", "c", false, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutPath(c.ID, h32, &store.Path{StorePath: fakeStorePath(h32), NarHash: "sha256:h", NarSize: 1}); err != nil {
+		t.Fatal(err)
+	}
+	mint := func(expires int64) (string, *store.Token) {
+		t.Helper()
+		secret, tok, err := db.CreateToken(0, "reader", []string{"default/c"}, []string{store.PermPull}, expires)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret, tok
+	}
+	pull := func(secret string) int {
+		t.Helper()
+		resp := rawGet(t, ts, api.Link(api.RouteNarinfo, "default", "c", h32+narinfo.NarinfoSuffix), "", secret)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	remembered := func(secret string) bool {
+		v, ok := db.Version()
+		if !ok {
+			t.Fatal("the test database reports no version")
+		}
+		_, held := s.tokenRows.get(v, db.HashToken(secret))
+		return held
+	}
+
+	expires := time.Now().Unix() + 3600
+	expiring, _ := mint(expires)
+	if got := pull(expiring); got != http.StatusOK || !remembered(expiring) {
+		t.Fatalf("a live token: %d, remembered %t", got, remembered(expiring))
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+expiring)
+	for now, live := range map[int64]bool{expires - 1: true, expires: false} {
+		if _, ok := s.liveToken(req, now); ok != live || !remembered(expiring) {
+			t.Fatalf("the remembered token %d s from its expiry: live %t", now-expires, ok)
+		}
+	}
+
+	revoked, tok := mint(0)
+	if got := pull(revoked); got != http.StatusOK {
+		t.Fatalf("a live token: %d", got)
+	}
+	outside, err := store.Open(s.cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outside.Close()
+	if err := outside.RevokeToken(tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := pull(revoked); got != http.StatusUnauthorized {
+		t.Fatalf("a token another process revoked: %d", got)
+	}
+	if got := pull("unknown"); got != http.StatusUnauthorized || remembered("unknown") {
+		t.Fatalf("an unknown secret: %d, remembered %t", got, remembered("unknown"))
 	}
 }

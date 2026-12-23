@@ -32,7 +32,7 @@ func TestAuditMiddleware(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodPost, api.RouteCaches, nil)
-	req.Header.Set(api.HeaderAuthorization, "Bearer "+secret)
+	req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+secret)
 	ok.ServeHTTP(httptest.NewRecorder(), req) // recorded, actor = token name
 
 	bootstrapAdmin(t, db)

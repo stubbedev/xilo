@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/store"
@@ -33,6 +32,19 @@ func extractToken(r *http.Request) string {
 	return ""
 }
 
+// liveToken is the request's token, if it still grants something at now.
+// The row is remembered like the rest of the pull path; whether it is live, and
+// what it allows, is decided on every request.
+func (s *Server) liveToken(r *http.Request, now int64) (*store.Token, bool) {
+	secret := extractToken(r)
+	if secret == "" {
+		return nil, false
+	}
+	hash := s.db.HashToken(secret)
+	t, err := s.tokenRows.through(s.db, hash, unitWeight, func() (*store.Token, error) { return s.db.TokenByHash(hash) })
+	return t, err == nil && t.Live(now)
+}
+
 // requirePush enforces a push-scoped token for the cache. With
 // security.allow_open_bootstrap, push is open until the first token exists.
 func (s *Server) requirePush(w http.ResponseWriter, r *http.Request, c *store.Cache) bool {
@@ -43,7 +55,7 @@ func (s *Server) requirePush(w http.ResponseWriter, r *http.Request, c *store.Ca
 	if s.openMode() {
 		return true
 	}
-	if s.db.Authorize(extractToken(r), c.Account, c.Name, store.PermPush, time.Now().Unix()) {
+	if t, ok := s.liveToken(r, timeNow()); ok && t.Allows(store.PermPush, c.Account, c.Name) {
 		return true
 	}
 	s.metrics.authFailures.Add(1)
@@ -57,7 +69,7 @@ func (s *Server) requirePull(w http.ResponseWriter, r *http.Request, c *store.Ca
 	if c.Public {
 		return true
 	}
-	if s.db.Authorize(extractToken(r), c.Account, c.Name, store.PermPull, time.Now().Unix()) {
+	if t, ok := s.liveToken(r, timeNow()); ok && t.Allows(store.PermPull, c.Account, c.Name) {
 		return true
 	}
 	s.metrics.authFailures.Add(1)

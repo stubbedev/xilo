@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -74,9 +75,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	// Private caches: don't leak existence/pubkey to anonymous callers. A push
 	// OR pull token suffices (push clients need config too).
 	if !c.Public {
-		tok := extractToken(r)
-		now := timeNow()
-		if !s.db.Authorize(tok, c.Account, c.Name, store.PermPull, now) && !s.db.Authorize(tok, c.Account, c.Name, store.PermPush, now) {
+		if t, ok := s.liveToken(r, timeNow()); !ok || !t.Allows(store.PermPull, c.Account, c.Name) && !t.Allows(store.PermPush, c.Account, c.Name) {
 			unauthorized(w)
 			s.metrics.authFailures.Add(1)
 			return
@@ -184,16 +183,18 @@ func (s *Server) adopt(r *http.Request, c *store.Cache, missing []string, refs [
 	if err != nil {
 		return missing
 	}
-	tok := extractToken(r)
 	now := timeNow()
-	isAdmin := tok != "" && s.db.AuthorizeAdmin(tok, now)
+	token, authed := s.liveToken(r, now)
+	readable := func(cd store.AdoptCandidate) bool {
+		return cd.Public || authed && (slices.Contains(token.Perms, store.PermAdmin) || token.Allows(store.PermPull, cd.Account, cd.Cache))
+	}
 	adopted := 0
 	for _, cd := range cands {
 		if !stillMissing[cd.StoreHash] ||
 			want[cd.StoreHash] != narinfo.FingerprintDigest(cd.Path.StorePath, cd.Path.NarHash, cd.Path.NarSize, cd.Path.Refs) {
 			continue
 		}
-		if !cd.Public && !isAdmin && !s.db.Authorize(tok, cd.Account, cd.Cache, store.PermPull, now) {
+		if !readable(cd) {
 			continue
 		}
 		// Stamp before checking, like put-path: a chunk the sweeper takes in
@@ -534,7 +535,7 @@ func (s *Server) blobsMissing(ctx context.Context, refs []store.ChunkRef) ([]str
 	}
 	storageName := refs[0].Storage
 	st := s.stOf(storageName)
-	sem := make(chan struct{}, s.readAhead(storageName).depth)
+	sem := make(chan struct{}, max(s.readAhead(storageName).depth, minProbes))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	gone := make(map[string]bool, len(keys))

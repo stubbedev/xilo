@@ -181,17 +181,22 @@ func eachOrdered(ctx context.Context, refs []store.ChunkRef, w window,
 const (
 	remoteAhead = 16
 	sharedAhead = 48
+	localAhead  = 2
+
+	// minProbes is how many existence checks run at once at the least: they hold
+	// no chunk in memory.
+	minProbes = 4
 )
 
 // readAhead is the chunk prefetch window for serving/verification from the
 // named backend. Deep prefetch exists to hide per-read latency; a local disk
-// has none worth hiding, so a shallow window there halves pull-path memory at
-// no throughput cost. A local root on a network mount is latency-bound like
+// has none worth hiding, so it reads just the next chunk while one is written:
+// what a stream holds beyond that is only memory. A local root on a network mount is latency-bound like
 // S3 and gets the deep window: at 4 in flight a CIFS-mounted root served a
 // cold NAR at 2.7 MB/s.
 func (s *Server) readAhead(storageName string) window {
 	if !s.stOf(storageName).LatencyBound() {
-		return window{depth: 4}
+		return window{depth: localAhead}
 	}
 	depth := max(s.cfg.Parallelism, 4)
 	return window{depth: depth, extra: max(remoteAhead-depth, 0), shared: s.sharedAhead}

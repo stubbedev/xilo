@@ -16,7 +16,7 @@ func getFilter(t *testing.T, url, token, etag string) (*http.Response, []byte) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	if token != "" {
-		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	}
 	if etag != "" {
 		req.Header.Set(api.HeaderIfNoneMatch, etag)

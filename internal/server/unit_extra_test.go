@@ -696,8 +696,8 @@ func TestReadAhead(t *testing.T) {
 		par          int
 		depth, extra int
 	}{
-		{"default", 16, 4, 0},
-		{"default", 1, 4, 0},
+		{"default", 16, localAhead, 0},
+		{"default", 1, localAhead, 0},
 		{"s3", 16, 16, 0},
 		{"s3", 1, 4, 12},
 		{"net", 1, 4, 12},

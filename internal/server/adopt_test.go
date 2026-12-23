@@ -25,7 +25,7 @@ func missingPaths(t *testing.T, ts *httptest.Server, cache, token string, refs [
 	body, _ := json.Marshal(api.MissingReq{Hashes: hashes, Paths: refs})
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/c/default/"+cache+"/api/get-missing-paths", bytes.NewReader(body))
 	if token != "" {
-		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -175,15 +175,15 @@ func TestAdoptRejects(t *testing.T) {
 
 	// Source cache on another storage backend: its chunks can't serve dst.
 	t.Run("different storage backend", func(t *testing.T) {
-		src, err := db.GetCache(context.Background(), "default", "src")
+		far, err := db.AddCache(store.CacheSpec{Account: "default", Name: "far", Storage: "elsewhere", Public: true, Priority: 40})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.SetCacheStorage(src.ID, "elsewhere"); err != nil {
+		chunkHash, _, _ := fakeNar(data)
+		if err := db.PutPath(far.ID, h32b, &store.Path{StorePath: fakeStorePath(h32b), NarHash: narHash, NarSize: size, Chunks: []string{chunkHash}}); err != nil {
 			t.Fatal(err)
 		}
-		defer db.SetCacheStorage(src.ID, "default")
-		notAdopted(t, []api.PathRef{fakeRef(h32, data)})
+		notAdopted(t, []api.PathRef{fakeRef(h32b, data)})
 	})
 
 	// Chunks gone (swept between the push and the adoption): adopting would
@@ -260,7 +260,7 @@ func TestAdoptWithPullScopedToken(t *testing.T) {
 	req := func(token string) *http.Request {
 		r, _ := http.NewRequest(http.MethodPost, "/", nil)
 		if token != "" {
-			r.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+			r.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 		}
 		return r
 	}
