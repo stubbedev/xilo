@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
+	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/storage"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -44,7 +46,7 @@ func TestClosedDBErrorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, db, map[string]storage.Storage{"default": st})
+	s, err := New(cfg, db, map[string]storage.Storage{store.DefaultStorage: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,22 +55,22 @@ func TestClosedDBErrorPaths(t *testing.T) {
 
 	db.Close() // reads now fail
 
-	resp, _ := http.Get(ts.URL + "/healthz")
+	resp, _ := http.Get(ts.URL + api.RouteHealth)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("healthz on dead db → %d want 503", resp.StatusCode)
 	}
 	resp.Body.Close()
-	resp, _ = http.Get(ts.URL + "/healthz?format=json")
+	resp, _ = http.Get(ts.URL + api.RouteHealth + "?format=json")
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("healthz json on dead db → %d want 503", resp.StatusCode)
 	}
 	resp.Body.Close()
-	resp, _ = http.Get(ts.URL + "/c/default/c/nix-cache-info")
+	resp, _ = http.Get(ts.URL + api.Link(api.RouteCacheInfo, "default", "c"))
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Errorf("cache lookup on dead db → %d want 500", resp.StatusCode)
 	}
 	resp.Body.Close()
-	resp, _ = http.PostForm(ts.URL+"/admin/login", url.Values{"password": {"x"}})
+	resp, _ = http.PostForm(ts.URL+views.RouteLogin, url.Values{views.FieldPassword: {"x"}})
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Errorf("login on dead db → %d want 500", resp.StatusCode)
 	}
@@ -89,7 +91,7 @@ func TestNarServeAfterStorageLoss(t *testing.T) {
 	for _, enc := range []string{"identity", "zstd", "gzip"} {
 		resp, err := http.DefaultClient.Do(func() *http.Request {
 			req, _ := http.NewRequest(http.MethodGet, ts.URL+"/c/default/c/nar/"+h32+".nar", nil)
-			req.Header.Set("Accept-Encoding", enc)
+			req.Header.Set(api.HeaderAcceptEncoding, enc)
 			return req
 		}())
 		if err == nil {
@@ -105,12 +107,12 @@ func TestNarServeAfterStorageLoss(t *testing.T) {
 		"storePath": "/nix/store/" + h32b + "-again", "narHash": narHash,
 		"narSize": narSize, "chunks": []string{ch},
 	})
-	if r := put(t, ts, "/c/default/c/api/path", pr, ""); r.StatusCode != http.StatusConflict {
+	if r := put(t, ts, api.Link(api.RoutePath, "default", "c"), pr, ""); r.StatusCode != http.StatusConflict {
 		t.Errorf("put path over lost blob → %d want 409", r.StatusCode)
 	}
 
 	// still healthy afterwards
-	resp, _ := http.Get(ts.URL + "/healthz")
+	resp, _ := http.Get(ts.URL + api.RouteHealth)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("server unhealthy after storage loss: %d", resp.StatusCode)
 	}
@@ -185,12 +187,12 @@ func TestAdminGatesAnonymousAndMissing(t *testing.T) {
 	// every mutating admin route bounces anonymous callers to the login page
 	nr := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, p := range []string{
-		"/admin/gc", "/admin/cache/default/x/rotate", "/admin/cache/default/x/delete",
-		"/admin/cache/default/x/configure", "/admin/tokens", "/admin/tokens/1/edit",
-		"/admin/tokens/1/revoke", "/admin/account/password",
-		"/admin/account/totp/enroll", "/admin/account/totp/enable",
-		"/admin/account/totp/disable", "/admin/account/appearance", "/admin/passkeys/register/begin",
-		"/admin/passkeys/register/finish", "/admin/passkeys/1/delete",
+		views.RouteGC, api.Link(views.RouteCacheRotate, "default", "x"), api.Link(views.RouteCacheDelete, "default", "x"),
+		api.Link(views.RouteCacheConfigure, "default", "x"), views.RouteTokens, api.Link(views.RouteTokenEdit, "1"),
+		api.Link(views.RouteTokenRevoke, "1"), views.RoutePassword,
+		views.RouteTOTPEnroll, views.RouteTOTPEnable,
+		views.RouteTOTPDisable, views.RouteAccountAppearance, views.RoutePasskeyRegisterBegin,
+		views.RoutePasskeyRegisterFinish, api.Link(views.RoutePasskeyDelete, "1"),
 	} {
 		resp, err := nr.Post(ts.URL+p, "application/x-www-form-urlencoded", nil)
 		if err != nil {
@@ -201,7 +203,7 @@ func TestAdminGatesAnonymousAndMissing(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	for _, p := range []string{"/admin/status", "/admin/cache/default/x", "/admin/cache/default/x/path/" + h32, "/admin/settings", "/admin/audit"} {
+	for _, p := range []string{views.RouteStatus, api.Link(views.RouteCache, "default", "x"), "/admin/cache/default/x/path/" + h32, views.RouteSettings, views.RouteAudit} {
 		resp, _ := nr.Get(ts.URL + p)
 		if resp.StatusCode != http.StatusSeeOther {
 			t.Errorf("anon GET %s → %d want 303", p, resp.StatusCode)
@@ -211,7 +213,7 @@ func TestAdminGatesAnonymousAndMissing(t *testing.T) {
 
 	// logged in, but the target cache doesn't exist
 	c := adminClient(t, ts)
-	for _, p := range []string{"/admin/cache/default/ghost/rotate", "/admin/cache/default/ghost/delete"} {
+	for _, p := range []string{api.Link(views.RouteCacheRotate, "default", "ghost"), api.Link(views.RouteCacheDelete, "default", "ghost")} {
 		resp, _ := c.PostForm(ts.URL+p, nil)
 		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("POST %s → %d want 404", p, resp.StatusCode)
@@ -230,19 +232,19 @@ func TestCreateAndEditTokenDefaults(t *testing.T) {
 	}
 
 	// no perms, no ttl → pull-only, never expires; the cache is mandatory
-	resp, _ := c.PostForm(ts.URL+"/admin/tokens", url.Values{"name": {"nocache"}})
+	resp, _ := c.PostForm(ts.URL+views.RouteTokens, url.Values{views.FieldName: {"nocache"}})
 	resp.Body.Close()
 	if toks, _ := db.ListTokens(); len(toks) != 0 {
 		t.Fatalf("cache-less token was created: %+v", toks)
 	}
 
 	// a scope naming a cache that does not exist can only ever 401 — refuse it
-	resp, _ = c.PostForm(ts.URL+"/admin/tokens", url.Values{"name": {"ghost"}, "cache": {"admin/nosuch"}})
+	resp, _ = c.PostForm(ts.URL+views.RouteTokens, url.Values{views.FieldName: {"ghost"}, views.FieldCache: {"admin/nosuch"}})
 	resp.Body.Close()
 	if toks, _ := db.ListTokens(); len(toks) != 0 {
 		t.Fatalf("token scoped to a nonexistent cache was created: %+v", toks)
 	}
-	resp, _ = c.PostForm(ts.URL+"/admin/tokens", url.Values{"name": {"minimal"}, "cache": {"admin/somecache"}})
+	resp, _ = c.PostForm(ts.URL+views.RouteTokens, url.Values{views.FieldName: {"minimal"}, views.FieldCache: {"admin/somecache"}})
 	resp.Body.Close()
 	toks, _ := db.ListTokens()
 	if len(toks) != 1 {
@@ -256,8 +258,8 @@ func TestCreateAndEditTokenDefaults(t *testing.T) {
 	// edit: blank name keeps old, push perm, fresh TTL
 	id := tok.ID
 	resp, _ = c.PostForm(ts.URL+"/admin/tokens/"+strconv.FormatInt(id, 10)+"/edit", url.Values{
-		"name": {""}, "cache": {"admin/somecache"}, "push": {"on"},
-		"ttl": {"2592000"},
+		views.FieldName: {""}, views.FieldCache: {"admin/somecache"}, "push": {"on"},
+		views.FieldTTL: {"2592000"},
 	})
 	resp.Body.Close()
 	got, _ := db.GetToken(id)
@@ -273,10 +275,10 @@ func TestWebAuthnBadRelyingParty(t *testing.T) {
 	bootstrapAdmin(t, db)
 	c := adminClient(t, ts)
 	for _, p := range []string{
-		"/admin/login/passkey/begin", "/admin/login/passkey/finish",
-		"/admin/passkeys/register/begin", "/admin/passkeys/register/finish",
+		views.RoutePasskeyLoginBegin, views.RoutePasskeyLoginFinish,
+		views.RoutePasskeyRegisterBegin, views.RoutePasskeyRegisterFinish,
 	} {
-		resp, _ := c.PostForm(ts.URL+p, url.Values{"current": {adminPass}})
+		resp, _ := c.PostForm(ts.URL+p, url.Values{views.FieldCurrent: {adminPass}})
 		if resp.StatusCode != http.StatusInternalServerError {
 			t.Errorf("bad RP %s → %d want 500", p, resp.StatusCode)
 		}
@@ -309,7 +311,7 @@ func TestStartGCSweepsOnTick(t *testing.T) {
 		cfg.GC.Grace = "0"
 	})
 	db.CreateCache("default", "c", true, 40)
-	if err := db.PutChunk("default", strings.Repeat("ab", 32), 25, 25, storage.ChunkKey(strings.Repeat("ab", 32)), 1); err != nil {
+	if err := db.PutChunk(store.DefaultStorage, strings.Repeat("ab", 32), 25, 25, storage.ChunkKey(strings.Repeat("ab", 32)), 1); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -329,7 +331,7 @@ func TestStartGCSweepsOnTick(t *testing.T) {
 
 func TestAPIUnknownCache404(t *testing.T) {
 	_, _, ts := newTestServerCfg(t, nil)
-	for _, p := range []string{"/c/default/nope/api/get-missing-paths", "/c/default/nope/api/get-missing-chunks"} {
+	for _, p := range []string{api.Link(api.RouteMissingPaths, "default", "nope"), api.Link(api.RouteMissingChunks, "default", "nope")} {
 		resp, _ := http.Post(ts.URL+p, "application/json", strings.NewReader(`{"hashes":[]}`))
 		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("POST %s → %d want 404", p, resp.StatusCode)
@@ -339,7 +341,7 @@ func TestAPIUnknownCache404(t *testing.T) {
 	if r := put(t, ts, "/c/default/nope/api/chunk/"+strings.Repeat("0", 64), []byte("x"), ""); r.StatusCode != http.StatusNotFound {
 		t.Errorf("put chunk unknown cache → %d want 404", r.StatusCode)
 	}
-	if r := put(t, ts, "/c/default/nope/api/path", []byte("{}"), ""); r.StatusCode != http.StatusNotFound {
+	if r := put(t, ts, api.Link(api.RoutePath, "default", "nope"), []byte("{}"), ""); r.StatusCode != http.StatusNotFound {
 		t.Errorf("put path unknown cache → %d want 404", r.StatusCode)
 	}
 	resp, _ := http.Get(ts.URL + "/c/default/nope/" + h32 + ".narinfo")
@@ -352,7 +354,7 @@ func TestAPIUnknownCache404(t *testing.T) {
 func TestPrivateCachePullGates(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, func(cfg *config.Config) { cfg.Security.AllowOpenBootstrap = false })
 	db.CreateCache("default", "priv", false, 40)
-	db.CreateToken(0, "t", []string{"default/c"}, []string{"push"}, 0)
+	db.CreateToken(0, "t", []string{"default/c"}, []string{store.PermPush}, 0)
 	for _, p := range []string{"/c/default/priv/" + h32 + ".narinfo", "/c/default/priv/nar/" + h32 + ".nar"} {
 		resp, _ := http.Get(ts.URL + p)
 		if resp.StatusCode != http.StatusUnauthorized {
@@ -390,15 +392,15 @@ func TestStatusRingTrimAndFutureRange(t *testing.T) {
 func TestPushAPIAnonWhenClosed(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, func(cfg *config.Config) { cfg.Security.AllowOpenBootstrap = false })
 	db.CreateCache("default", "c", true, 40)
-	db.CreateToken(0, "exists", []string{"default/c"}, []string{"push"}, 0)
-	for _, p := range []string{"/c/default/c/api/get-missing-paths", "/c/default/c/api/get-missing-chunks"} {
+	db.CreateToken(0, "exists", []string{"default/c"}, []string{store.PermPush}, 0)
+	for _, p := range []string{api.Link(api.RouteMissingPaths, "default", "c"), api.Link(api.RouteMissingChunks, "default", "c")} {
 		resp, _ := http.Post(ts.URL+p, "application/json", strings.NewReader(`{"hashes":[]}`))
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("anon %s → %d want 401", p, resp.StatusCode)
 		}
 		resp.Body.Close()
 	}
-	if r := put(t, ts, "/c/default/c/api/path", []byte(`{}`), ""); r.StatusCode != http.StatusUnauthorized {
+	if r := put(t, ts, api.Link(api.RoutePath, "default", "c"), []byte(`{}`), ""); r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("anon put path → %d want 401", r.StatusCode)
 	}
 }
@@ -421,7 +423,7 @@ func TestStartGCSweepsAtStartup(t *testing.T) {
 		cfg.GC.Grace = "0"
 	})
 	db.CreateCache("default", "c", true, 40)
-	if err := db.PutChunk("default", strings.Repeat("ab", 32), 25, 25, storage.ChunkKey(strings.Repeat("ab", 32)), 1); err != nil {
+	if err := db.PutChunk(store.DefaultStorage, strings.Repeat("ab", 32), 25, 25, storage.ChunkKey(strings.Repeat("ab", 32)), 1); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

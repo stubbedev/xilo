@@ -21,7 +21,7 @@ import (
 templ webauthnScript() {
 	<script>
 		function b64uToBuf(s) {
-			s = s.replace(/-/g, '+').replace(/_/g, '/');
+			s = s.replaceAll('-', '+').replaceAll('_', '/');
 			var b = atob(s),
 				a = new Uint8Array(b.length);
 			for (var i = 0; i < b.length; i++) {
@@ -35,10 +35,10 @@ templ webauthnScript() {
 			for (var i = 0; i < a.length; i++) {
 				s += String.fromCharCode(a[i]);
 			}
-			return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+			return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 		}
 		async function xiloPasskeyRegister(form) {
-			var res = await fetch('/admin/passkeys/register/begin', {
+			var res = await fetch({{ RoutePasskeyRegisterBegin }}, {
 				method: 'POST',
 				body: new URLSearchParams(new FormData(form)),
 			});
@@ -67,7 +67,7 @@ templ webauthnScript() {
 					clientDataJSON: bufToB64u(cred.response.clientDataJSON),
 				},
 			};
-			var fin = await fetch('/admin/passkeys/register/finish', {
+			var fin = await fetch({{ RoutePasskeyRegisterFinish }}, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(body),
@@ -79,7 +79,7 @@ templ webauthnScript() {
 			}
 		}
 		async function xiloPasskeyLogin() {
-			var res = await fetch('/admin/login/passkey/begin', { method: 'POST' });
+			var res = await fetch({{ RoutePasskeyLoginBegin }}, { method: 'POST' });
 			if (!res.ok) {
 				xiloToast('error', await res.text());
 				return;
@@ -108,13 +108,13 @@ templ webauthnScript() {
 						: null,
 				},
 			};
-			var fin = await fetch('/admin/login/passkey/finish', {
+			var fin = await fetch({{ RoutePasskeyLoginFinish }}, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(body),
 			});
 			if (fin.ok) {
-				location.href = '/admin';
+				location.href = {{ RouteAdmin }};
 			} else {
 				xiloToast('error', await fin.text());
 			}
@@ -218,12 +218,12 @@ templ Login(d LoginData) {
 				}
 			}
 			@card.Content(card.ContentProps{Class: "space-y-4"}) {
-				<form method="post" action="/admin/login" class="space-y-4">
+				<form method="post" action={ templ.SafeURL(RouteLogin) } class="space-y-4">
 					@Field("username", T(ctx, "login.username")) {
-						@input.Input(input.Props{ID: "username", Name: "username", Placeholder: T(ctx, "login.userph"), Required: true, Attributes: templ.Attributes{"autocomplete": "username", "autofocus": true}})
+						@input.Input(input.Props{ID: "username", Name: FieldUsername, Placeholder: T(ctx, "login.userph"), Required: true, Attributes: templ.Attributes{"autocomplete": "username", "autofocus": true}})
 					}
 					@Field("password", T(ctx, "login.password")) {
-						@input.Input(input.Props{ID: "password", Name: "password", Type: input.TypePassword, Attributes: templ.Attributes{"autocomplete": "current-password"}})
+						@input.Input(input.Props{ID: "password", Name: FieldPassword, Type: input.TypePassword, Attributes: templ.Attributes{"autocomplete": "current-password"}})
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit, FullWidth: true}) {
 						{ T(ctx, "login.submit") }
@@ -238,13 +238,13 @@ templ Login(d LoginData) {
 			}
 			if d.addingAccount() {
 				@card.Footer(card.FooterProps{Class: "justify-center"}) {
-					<a href="/admin" class="text-sm text-muted-foreground hover:text-foreground">{ T(ctx, "login.back") }</a>
+					<a href={ templ.SafeURL(RouteAdmin) } class="text-sm text-muted-foreground hover:text-foreground">{ T(ctx, "login.back") }</a>
 				}
 			} else if d.CanRegister || d.NoPassword {
 				@card.Footer(card.FooterProps{Class: "justify-center"}) {
 					<p class="text-center text-sm text-muted-foreground">
 						if d.CanRegister {
-							{ T(ctx, "login.needacct") } <a href="/register" class="font-medium text-foreground underline-offset-4 hover:underline">{ T(ctx, "login.register") }</a>
+							{ T(ctx, "login.needacct") } <a href={ templ.SafeURL(RouteRegister) } class="font-medium text-foreground underline-offset-4 hover:underline">{ T(ctx, "login.register") }</a>
 						}
 						if d.NoPassword {
 							{ T(ctx, "login.nopassword") }
@@ -268,9 +268,9 @@ templ LoginCode(pending string, flash Flash) {
 				}
 			}
 			@card.Content() {
-				<form method="post" action="/admin/login/code" class="space-y-4">
-					<input type="hidden" name="pending" value={ pending }/>
-					@inputotp.InputOTP(inputotp.Props{ID: "code", Name: "code", Class: "mx-auto"}) {
+				<form method="post" action={ templ.SafeURL(RouteLoginCode) } class="space-y-4">
+					<input type="hidden" name={ FieldPending } value={ pending }/>
+					@inputotp.InputOTP(inputotp.Props{ID: "code", Name: FieldCode, Class: "mx-auto"}) {
 						@inputotp.Group() {
 							@inputotp.Slot(inputotp.SlotProps{Index: 0})
 							@inputotp.Slot(inputotp.SlotProps{Index: 1})
@@ -289,7 +289,7 @@ templ LoginCode(pending string, flash Flash) {
 				</form>
 			}
 			@card.Footer(card.FooterProps{Class: "justify-center"}) {
-				<a href="/admin" class="text-sm text-muted-foreground hover:text-foreground">{ T(ctx, "login.back") }</a>
+				<a href={ templ.SafeURL(RouteAdmin) } class="text-sm text-muted-foreground hover:text-foreground">{ T(ctx, "login.back") }</a>
 			}
 		}
 	}
@@ -309,15 +309,15 @@ templ Register(plans []store.Plan, flash Flash) {
 				}
 			}
 			@card.Content() {
-				<form method="post" action="/register" class="space-y-4">
+				<form method="post" action={ templ.SafeURL(RouteRegister) } class="space-y-4">
 					@Field("r-username", T(ctx, "reg.username")) {
-						@input.Input(input.Props{ID: "r-username", Name: "username", Required: true, Placeholder: T(ctx, "reg.userph"), Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "username", "autofocus": true}})
+						@input.Input(input.Props{ID: "r-username", Name: FieldUsername, Required: true, Placeholder: T(ctx, "reg.userph"), Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "username", "autofocus": true}})
 					}
 					@Field("r-email", T(ctx, "reg.email")) {
-						@input.Input(input.Props{ID: "r-email", Name: "email", Type: input.TypeEmail, Required: true, Attributes: templ.Attributes{"autocomplete": "email"}})
+						@input.Input(input.Props{ID: "r-email", Name: FieldEmail, Type: input.TypeEmail, Required: true, Attributes: templ.Attributes{"autocomplete": "email"}})
 					}
 					@Field("r-password", T(ctx, "reg.password")) {
-						@input.Input(input.Props{ID: "r-password", Name: "password", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "new-password", "minlength": "8"}})
+						@input.Input(input.Props{ID: "r-password", Name: FieldPassword, Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "new-password", "minlength": "8"}})
 					}
 					if len(plans) > 0 {
 						<div class="space-y-2">
@@ -327,7 +327,7 @@ templ Register(plans []store.Plan, flash Flash) {
 							<div class="space-y-2" onchange="document.getElementById('org-field').hidden = document.querySelector('input[name=plan]:checked').dataset.orgs !== 'true'">
 								for i, p := range plans {
 									@label.Label(label.Props{Class: "flex cursor-pointer items-start gap-3 rounded-lg border p-3 font-normal hover:bg-accent/40"}) {
-										@radio.Radio(radio.Props{Name: "plan", Value: strconv.FormatInt(p.ID, 10), Checked: i == 0, Attributes: templ.Attributes{"data-orgs": strconv.FormatBool(p.OrgsAllowed)}})
+										@radio.Radio(radio.Props{Name: FieldPlan, Value: strconv.FormatInt(p.ID, 10), Checked: i == 0, Attributes: templ.Attributes{"data-orgs": strconv.FormatBool(p.OrgsAllowed)}})
 										<span class="space-y-0.5">
 											<span class="block text-sm font-medium">{ p.Name }</span>
 											<span class="block text-xs text-muted-foreground">{ planLimits(ctx, p) }</span>
@@ -337,7 +337,7 @@ templ Register(plans []store.Plan, flash Flash) {
 							</div>
 							<div id="org-field" hidden?={ !(len(plans) > 0 && plans[0].OrgsAllowed) }>
 								@FieldInfo("r-org", T(ctx, "reg.org"), T(ctx, "reg.orghint")) {
-									@input.Input(input.Props{ID: "r-org", Name: "org", Placeholder: T(ctx, "ph.orgname"), Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "off"}})
+									@input.Input(input.Props{ID: "r-org", Name: FieldOrg, Placeholder: T(ctx, "ph.orgname"), Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "off"}})
 								}
 							</div>
 						</div>
@@ -348,7 +348,7 @@ templ Register(plans []store.Plan, flash Flash) {
 				</form>
 			}
 			@card.Footer(card.FooterProps{Class: "justify-center"}) {
-				<a href="/admin" class="text-sm text-muted-foreground hover:text-foreground">{ T(ctx, "login.back") }</a>
+				<a href={ templ.SafeURL(RouteAdmin) } class="text-sm text-muted-foreground hover:text-foreground">{ T(ctx, "login.back") }</a>
 			}
 		}
 	}

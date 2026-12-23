@@ -48,7 +48,7 @@ func bootstrapAdmin(db *store.DB, password string, selfService bool) error {
 	if err != nil || selfService {
 		return err
 	}
-	acc, err := db.EnsureAccount(u.Name, "org")
+	acc, err := db.EnsureAccount(u.Name, store.KindOrg)
 	if err != nil {
 		return err
 	}

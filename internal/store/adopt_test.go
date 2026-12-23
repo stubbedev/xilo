@@ -168,7 +168,7 @@ func TestCountAndEachChunkHash(t *testing.T) {
 	var want []string
 	for i := range 250 {
 		h := fmt.Sprintf("hash-%03d", i)
-		if err := db.PutChunk("default", h, 10, 5, "k/"+h, 1); err != nil {
+		if err := db.PutChunk(DefaultStorage, h, 10, 5, "k/"+h, 1); err != nil {
 			t.Fatal(err)
 		}
 		want = append(want, h)

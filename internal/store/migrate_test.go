@@ -107,10 +107,10 @@ func TestNamespacesToAccountsMigration(t *testing.T) {
 	defer db.Close()
 
 	teams, err := db.GetAccount("teams")
-	if err != nil || teams.Kind != "org" {
+	if err != nil || teams.Kind != KindOrg {
 		t.Fatalf("teams account: %+v %v", teams, err)
 	}
-	if role := db.MemberRole(teams.ID, 2); role != "admin" {
+	if role := db.MemberRole(teams.ID, 2); role != RoleAdmin {
 		t.Fatalf("owner should become admin, got %q", role)
 	}
 	if c, err := db.GetCache(context.Background(), "teams", "web"); err != nil || c.AccountID != teams.ID {
@@ -120,7 +120,7 @@ func TestNamespacesToAccountsMigration(t *testing.T) {
 	// like any other, since that distinction is gone.
 	for _, name := range []string{"admin", "alice"} {
 		a, err := db.GetAccount(name)
-		if err != nil || a.Kind != "org" {
+		if err != nil || a.Kind != KindOrg {
 			t.Fatalf("workspace %s: %+v %v", name, a, err)
 		}
 	}

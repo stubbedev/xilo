@@ -29,7 +29,7 @@ func TestSaltRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := db.CreateUser("alice", "", "h", "user")
+	u, err := db.CreateUser("alice", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestSaltRoundTrip(t *testing.T) {
 	if err := db.SetUserTOTPSecret(u.ID, totp); err != nil {
 		t.Fatal(err)
 	}
-	sec, tok, err := db.CreateToken(c.AccountID, "ci", []string{"web"}, []string{"pull"}, 0)
+	sec, tok, err := db.CreateToken(c.AccountID, "ci", []string{"web"}, []string{PermPull}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestSaltRoundTrip(t *testing.T) {
 	if s, _, err := db.UserTOTP(u.ID); err != nil || !bytes.Equal(s, totp) {
 		t.Fatalf("totp round-trip: %v", err)
 	}
-	if !db.Authorize(sec, "acme", "web", "pull", time.Now().Unix()) {
+	if !db.Authorize(sec, "acme", "web", PermPull, time.Now().Unix()) {
 		t.Fatalf("token %d should authorize under the same salt", tok.ID)
 	}
 	db.Close()
@@ -96,7 +96,7 @@ func TestSaltRoundTrip(t *testing.T) {
 	if _, _, err := db.UserTOTP(u.ID); err == nil {
 		t.Fatal("totp decrypted under the wrong salt")
 	}
-	if db.Authorize(sec, "acme", "web", "pull", time.Now().Unix()) {
+	if db.Authorize(sec, "acme", "web", PermPull, time.Now().Unix()) {
 		t.Fatal("token authorized under the wrong salt")
 	}
 }

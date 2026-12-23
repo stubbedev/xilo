@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,6 +37,20 @@ func (db *DB) Audit(e AuditEntry) error {
 	})
 }
 
+// Sort directions and columns the listings accept.
+const (
+	SortAsc  = "asc"
+	SortDesc = "desc"
+
+	SortByTime   = "time"
+	SortByActor  = "actor"
+	SortByMethod = "method"
+	SortByPath   = "path"
+	SortByStatus = "status"
+	SortBySize   = "size"
+	SortByPulled = "pulled"
+)
+
 // SearchAudit lists a page of activity entries. The query is split on
 // whitespace; every term must substring-match the actor, method or path
 // (case-insensitive). method ("" = any) narrows to one HTTP method; status
@@ -61,19 +76,19 @@ func (db *DB) SearchAudit(q, method, status string, limit, offset int, sortKey, 
 	}
 	where += whereSb47.String()
 	dir := ` DESC`
-	if sortDir == "asc" {
+	if sortDir == SortAsc {
 		dir = ` ASC`
 	}
 	// Default (and "time"): order by id, which is monotonic with ts and unique.
 	order := `id` + dir
 	switch sortKey {
-	case "actor":
+	case SortByActor:
 		order = `lower(actor)` + dir + `, id DESC`
-	case "method":
+	case SortByMethod:
 		order = `method` + dir + `, id DESC`
-	case "path":
+	case SortByPath:
 		order = `lower(path)` + dir + `, id DESC`
-	case "status":
+	case SortByStatus:
 		order = `status` + dir + `, id DESC`
 	}
 	// Counted separately, not as a `COUNT(*) OVER ()` window: the window made
@@ -104,19 +119,13 @@ func (db *DB) SearchAudit(q, method, status string, limit, offset int, sortKey, 
 	return entries, total, rows.Err()
 }
 
+// StatusClasses are the filters SearchAudit narrows by, from 200 up.
+var StatusClasses = []string{"2xx", "3xx", "4xx", "5xx"}
+
 // statusClass maps a "2xx".."5xx" filter to its lower bound.
 func statusClass(s string) (int, bool) {
-	switch s {
-	case "2xx":
-		return 200, true
-	case "3xx":
-		return 300, true
-	case "4xx":
-		return 400, true
-	case "5xx":
-		return 500, true
-	}
-	return 0, false
+	i := slices.Index(StatusClasses, s)
+	return (i + 2) * 100, i >= 0
 }
 
 // AuditStats is the activity page's summary: everything ever recorded (within

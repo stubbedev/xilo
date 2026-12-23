@@ -48,7 +48,7 @@ func newTestServer(t testing.TB, openBootstrap bool) (*Server, *store.DB, *httpt
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(cfg, db, map[string]storage.Storage{"default": st})
+	s, err := New(cfg, db, map[string]storage.Storage{store.DefaultStorage: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func put(t testing.TB, ts *httptest.Server, path string, body []byte, token stri
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPut, ts.URL+path, bytes.NewReader(body))
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -121,7 +121,7 @@ func TestPushPullSignedFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("narinfo status %d", resp.StatusCode)
 	}
-	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+	if cc := resp.Header.Get(api.HeaderCacheControl); !strings.Contains(cc, "immutable") {
 		t.Errorf("missing immutable cache-control: %q", cc)
 	}
 	body, _ := io.ReadAll(resp.Body)
@@ -144,7 +144,7 @@ func getNar(t *testing.T, ts *httptest.Server, path, accept string) []byte {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)
 	if accept != "" {
-		req.Header.Set("Accept-Encoding", accept)
+		req.Header.Set(api.HeaderAcceptEncoding, accept)
 	}
 	// Disable the transport's automatic gzip so we control decoding.
 	tr := &http.Transport{DisableCompression: true}
@@ -154,7 +154,7 @@ func getNar(t *testing.T, ts *httptest.Server, path, accept string) []byte {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	switch resp.Header.Get("Content-Encoding") {
+	switch resp.Header.Get(api.HeaderContentEncoding) {
 	case "zstd":
 		d, _ := zstd.NewReader(nil)
 		out, err := d.DecodeAll(raw, nil)
@@ -165,7 +165,7 @@ func getNar(t *testing.T, ts *httptest.Server, path, accept string) []byte {
 	case "":
 		return raw
 	default:
-		t.Fatalf("unexpected content-encoding %q", resp.Header.Get("Content-Encoding"))
+		t.Fatalf("unexpected content-encoding %q", resp.Header.Get(api.HeaderContentEncoding))
 		return nil
 	}
 }
@@ -297,7 +297,7 @@ func TestVerifyReassemblyRejectsForgedHash(t *testing.T) {
 		NarSize: uint64(len(data)), Chunks: []string{chunkHash},
 	}
 	body, _ := json.Marshal(pr)
-	r := put(t, ts, "/c/default/c/api/path", body, "")
+	r := put(t, ts, api.Link(api.RoutePath, "default", "c"), body, "")
 	if r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("forged narHash should 400, got %d", r.StatusCode)
 	}
@@ -307,8 +307,8 @@ func TestAuthGating(t *testing.T) {
 	s, db, ts := newTestServer(t, false) // bootstrap closed
 	db.CreateCache("default", "pub", true, 40)
 	db.CreateCache("default", "priv", false, 40)
-	pushTok, _, _ := db.CreateToken(0, "ci", []string{"default/pub"}, []string{"push"}, 0)
-	pullTok, _, _ := db.CreateToken(0, "rd", []string{"default/priv"}, []string{"pull"}, 0)
+	pushTok, _, _ := db.CreateToken(0, "ci", []string{"default/pub"}, []string{store.PermPush}, 0)
+	pullTok, _, _ := db.CreateToken(0, "rd", []string{"default/priv"}, []string{store.PermPull}, 0)
 	_ = s
 
 	data := []byte("some data")
@@ -323,19 +323,19 @@ func TestAuthGating(t *testing.T) {
 		t.Fatalf("push-token push want 200, got %d", r.StatusCode)
 	}
 	// private pull without token → 401
-	resp, _ := http.Get(ts.URL + "/c/default/priv/nix-cache-info")
+	resp, _ := http.Get(ts.URL + api.Link(api.RouteCacheInfo, "default", "priv"))
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("anon private pull want 401, got %d", resp.StatusCode)
 	}
 	// private pull with pull token → 200
-	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/c/default/priv/nix-cache-info", nil)
-	req.Header.Set("Authorization", "Bearer "+pullTok)
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+api.Link(api.RouteCacheInfo, "default", "priv"), nil)
+	req.Header.Set(api.HeaderAuthorization, "Bearer "+pullTok)
 	resp, _ = http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("pull-token private pull want 200, got %d", resp.StatusCode)
 	}
 	// public pull open
-	resp, _ = http.Get(ts.URL + "/c/default/pub/nix-cache-info")
+	resp, _ = http.Get(ts.URL + api.Link(api.RouteCacheInfo, "default", "pub"))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("public pull want 200, got %d", resp.StatusCode)
 	}
@@ -348,12 +348,12 @@ func TestRoutingAndHealth(t *testing.T) {
 		path string
 		code int
 	}{
-		{"/healthz", 200},
-		{"/metrics", 401}, // requires an admin bearer token
+		{api.RouteHealth, 200},
+		{api.RouteMetrics, 401}, // requires an admin bearer token
 
-		{"/c/default/c/nix-cache-info", 200},
-		{"/c/default/nope/nix-cache-info", 404},
-		{"/c/default/c/deadbeef.narinfo", 404}, // valid cache, missing path
+		{api.Link(api.RouteCacheInfo, "default", "c"), 200},
+		{api.Link(api.RouteCacheInfo, "default", "nope"), 404},
+		{api.Link(api.RouteNarinfo, "default", "c", "deadbeef.narinfo"), 404}, // valid cache, missing path
 		{"/c/notasuffix", 404},
 	}
 	for _, tc := range cases {
@@ -379,7 +379,7 @@ func TestExtractToken(t *testing.T) {
 	for _, c := range cases {
 		r, _ := http.NewRequest(http.MethodGet, "/", nil)
 		if c.hdr != "" {
-			r.Header.Set("Authorization", c.hdr)
+			r.Header.Set(api.HeaderAuthorization, c.hdr)
 		}
 		if got := extractToken(r); got != c.want {
 			t.Errorf("extractToken(%q)=%q want %q", c.hdr, got, c.want)
@@ -421,7 +421,7 @@ func TestOpenConnectionsGauge(t *testing.T) {
 	t.Cleanup(ts.Close)
 	client := ts.Client()
 
-	resp, err := client.Get(ts.URL + "/healthz")
+	resp, err := client.Get(ts.URL + api.RouteHealth)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -95,7 +95,7 @@ store.`,
 	}
 	c.Flags().StringVar(&url, "url", "", "server base URL (env XILO_URL / saved login)")
 	c.Flags().StringVar(&token, "token", "", "push token (env XILO_TOKEN / saved login)")
-	c.Flags().StringVar(&storeDir, "store", "/nix/store", "Nix store directory to watch")
+	c.Flags().StringVar(&storeDir, "store", narinfo.StoreDir, "Nix store directory to watch")
 	c.Flags().BoolVar(&catchUpOn, "catch-up", false, "also push store paths registered since the last checkpoint, i.e. while the watcher was stopped")
 	return c
 }

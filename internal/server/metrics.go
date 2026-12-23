@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"sync/atomic"
 	"time"
+
+	"github.com/stubbedev/xilo/internal/api"
 )
 
 // countersKey is the settings-table row holding the persisted counter totals.
@@ -176,7 +178,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	// config) or a signed-in owner (the dashboard, a human).
 	if !s.db.AuthorizeAdmin(extractToken(r), time.Now().Unix()) {
 		if u := s.currentUser(r); u == nil || !u.Superadmin() {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="xilo"`)
+			w.Header().Set(api.HeaderWWWAuthenticate, `Bearer realm="xilo"`)
 			http.Error(w, "admin token or owner session required", http.StatusUnauthorized)
 			return
 		}
@@ -193,7 +195,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, out)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	w.Header().Set(api.HeaderContentType, "text/plain; version=0.0.4")
 	for _, c := range m.counters() {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", c.Name, c.Help, c.Name, c.Name, c.V)
 	}

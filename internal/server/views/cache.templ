@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/store"
 
 	"github.com/templui/templui/components/copybutton"
@@ -33,8 +34,8 @@ type CacheData struct {
 
 templ CacheView(d CacheData) {
 	@Layout(d.Cache.Ref(), "caches", d.Nav, d.Flash) {
-		@Crumbs(Crumb{T(ctx, "nav.caches"), "/admin"}, Crumb{d.Cache.Ref(), ""})
-		@PageHeaderCode(d.Cache.Ref(), d.BaseURL+"/c/"+d.Cache.Ref()) {
+		@Crumbs(Crumb{T(ctx, "nav.caches"), RouteAdmin}, Crumb{d.Cache.Ref(), ""})
+		@PageHeaderCode(d.Cache.Ref(), api.CacheURL(d.BaseURL, d.Cache.Ref())) {
 			@VisBadge(d.Cache.Public)
 		}
 		@DedupBar(d.Stats.LogicalBytes, d.Stats.PhysicalBytes, d.Dedup, d.Bytes)
@@ -88,7 +89,7 @@ templ CacheView(d CacheData) {
 		@SectionHeader(T(ctx, "cd.paths")) {
 			// Nothing pushed yet: there is nothing to search through.
 			if len(d.Paths) > 0 || d.PathQuery != "" {
-				@SearchInput("/admin/cache/"+d.Cache.Ref(), "q", d.PathQuery, T(ctx, "cd.search"), "#path-results")
+				@SearchInput(CacheLink(RouteCache, d.Cache.Ref()), FieldQuery, d.PathQuery, T(ctx, "cd.search"), TargetPaths)
 			}
 		}
 		<div class="mb-8">
@@ -112,7 +113,7 @@ templ CacheView(d CacheData) {
 				// the form spells out its own swap instead of inheriting the body's.
 				<form
 					method="post"
-					action={ templ.SafeURL("/admin/cache/" + d.Cache.Ref() + "/configure") }
+					action={ templ.SafeURL(CacheLink(RouteCacheConfigure, d.Cache.Ref())) }
 					class="divide-y border-y"
 					data-autosave
 					hx-swap="innerHTML show:none"
@@ -124,10 +125,10 @@ templ CacheView(d CacheData) {
 						@PriorityInput(d.Cache.Priority)
 					}
 					@ControlRow("", T(ctx, "cd.retention"), T(ctx, "cd.retentionhint")) {
-						@DurationInput("retention", d.Cache.Retention)
+						@DurationInput(FieldRetention, d.Cache.Retention)
 					}
 					@ControlRow("", T(ctx, "cd.maxsize"), T(ctx, "cd.maxsizehint")) {
-						@SizeInput("max", d.Cache.MaxBytes)
+						@SizeInput(FieldMaxSize, d.Cache.MaxBytes)
 					}
 				</form>
 			}
@@ -139,7 +140,7 @@ templ CacheView(d CacheData) {
 						@ActionRow(T(ctx, "cd.rotatehint")) {
 							@ConfirmForm(Confirm{
 								ID:           "rotate",
-								Action:       "/admin/cache/" + d.Cache.Ref() + "/rotate",
+								Action:       CacheLink(RouteCacheRotate, d.Cache.Ref()),
 								Title:        T(ctx, "cd.rotatetitle"),
 								Message:      T(ctx, "confirm.rotate"),
 								ConfirmLabel: T(ctx, "cd.rotate"),
@@ -153,7 +154,7 @@ templ CacheView(d CacheData) {
 						@ActionRow(T(ctx, "cd.deletehint")) {
 							@ConfirmForm(Confirm{
 								ID:           "delete-cache",
-								Action:       "/admin/cache/" + d.Cache.Ref() + "/delete",
+								Action:       CacheLink(RouteCacheDelete, d.Cache.Ref()),
 								Title:        T(ctx, "cd.deletetitle"),
 								Message:      Tf(ctx, "cd.deletemsg", d.Cache.Ref()),
 								ConfirmLabel: T(ctx, "action.delete"),
@@ -179,18 +180,18 @@ templ cacheTokenDialog(d CacheData, id, label string, push, pull bool) {
 			@PlusButton(label)
 		}
 		@DialogBox(label, T(ctx, "cd.tokenhint"), true) {
-			<form method="post" action={ templ.SafeURL("/admin/cache/" + d.Cache.Ref() + "/tokens") } class="mt-2 space-y-4">
+			<form method="post" action={ templ.SafeURL(CacheLink(RouteCacheTokens, d.Cache.Ref())) } class="mt-2 space-y-4">
 				@Field(id+"-name", T(ctx, "tokens.name")) {
-					@input.Input(input.Props{ID: id + "-name", Name: "name", Value: d.Cache.Name, Placeholder: T(ctx, "ph.tokenname"), Required: true, Attributes: templ.Attributes{"autocomplete": "off"}})
+					@input.Input(input.Props{ID: id + "-name", Name: FieldName, Value: d.Cache.Name, Placeholder: T(ctx, "ph.tokenname"), Required: true, Attributes: templ.Attributes{"autocomplete": "off"}})
 				}
 				@Field("", T(ctx, "tokens.scope")) {
 					@input.Input(input.Props{ID: id + "-scope", Value: d.Cache.Ref(), Disabled: true})
 				}
 				@Field("", T(ctx, "tokens.perms")) {
 					@SwitchGroup() {
-						@PermSwitchID(id+"-push", "push", "on", T(ctx, "tokens.push"), push)
-						@PermSwitchID(id+"-pull", "pull", "on", T(ctx, "tokens.pull"), pull)
-						@PermSwitchID(id+"-manage", "manage", "on", T(ctx, "tokens.manage"), false)
+						@PermSwitchID(id+"-push", store.PermPush, "on", T(ctx, "tokens.push"), push)
+						@PermSwitchID(id+"-pull", store.PermPull, "on", T(ctx, "tokens.pull"), pull)
+						@PermSwitchID(id+"-manage", store.PermManage, "on", T(ctx, "tokens.manage"), false)
 					}
 				}
 				@ExpiryField(id, nil)
@@ -215,7 +216,7 @@ templ snippetBlock(text string) {
 
 // pathResults is the swap target for live path search.
 templ pathResults(d CacheData) {
-	<div id="path-results" hx-target="#path-results" hx-select="#path-results" hx-swap="outerHTML show:none">
+	<div id={ TargetPaths[1:] } hx-target={ TargetPaths } hx-select={ TargetPaths } hx-swap="outerHTML show:none">
 		if len(d.Paths) == 0 {
 			if d.PathQuery != "" {
 				@EmptyState("package-search", T(ctx, "empty.nomatch"))
@@ -227,9 +228,9 @@ templ pathResults(d CacheData) {
 				@table.Table(table.Props{Class: "table-fixed"}) {
 					@table.Header() {
 						@table.Row() {
-							@SortHead(d.PathSort, "path", T(ctx, "paths.path"), "")
-							@SortHead(d.PathSort, "size", T(ctx, "paths.size"), "w-28 text-right")
-							@SortHead(d.PathSort, "pulled", T(ctx, "paths.pulled"), "w-40")
+							@SortHead(d.PathSort, store.SortByPath, T(ctx, "paths.path"), "")
+							@SortHead(d.PathSort, store.SortBySize, T(ctx, "paths.size"), "w-28 text-right")
+							@SortHead(d.PathSort, store.SortByPulled, T(ctx, "paths.pulled"), "w-40")
 						}
 					}
 					@table.Body() {

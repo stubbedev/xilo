@@ -8,7 +8,7 @@ import (
 
 func TestTOTPSecretIsNotReplacedWhileActive(t *testing.T) {
 	db := openTest(t)
-	u, err := db.CreateUser("ana", "", "h", "user")
+	u, err := db.CreateUser("ana", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +54,13 @@ func TestCacheNames(t *testing.T) {
 func TestOwnedAccountsLeavesOutInvitations(t *testing.T) {
 	db := openTest(t)
 	for _, name := range []string{"ana", "bea"} {
-		if _, err := db.CreateUser(name, "", "h", "user"); err != nil {
+		if _, err := db.CreateUser(name, "", "h", RoleUser); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ana, _ := db.GetUserByName("ana")
 	bea, _ := db.GetAccount("bea")
-	if err := db.SetMember(bea.ID, ana.ID, "admin"); err != nil {
+	if err := db.SetMember(bea.ID, ana.ID, RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
 	owned, err := db.OwnedAccounts(ana.ID)

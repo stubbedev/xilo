@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stubbedev/xilo/internal/api"
 )
 
 type discardResponseWriter struct{ h http.Header }
@@ -46,7 +48,7 @@ func BenchmarkServeNar(b *testing.B) {
 			b.SetBytes(int64(pr.NarSize))
 			for b.Loop() {
 				req := httptest.NewRequest(http.MethodGet, "/c/default/c/nar/"+h32+".nar", nil)
-				req.Header.Set("Accept-Encoding", enc)
+				req.Header.Set(api.HeaderAcceptEncoding, enc)
 				h.ServeHTTP(&discardResponseWriter{h: http.Header{}}, req)
 			}
 		})

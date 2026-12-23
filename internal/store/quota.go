@@ -42,7 +42,7 @@ type querier interface {
 // account is ErrNotFound: its row outlives it, and anything attached to it would
 // belong to whoever takes the name next.
 func lockAccount(tx *sql.Tx, id int64) error {
-	res, err := tx.Exec(`UPDATE accounts SET plan_id=plan_id WHERE id=? AND status<>'deleted'`, id)
+	res, err := tx.Exec(`UPDATE accounts SET plan_id=plan_id WHERE id=? AND status<>`+sqlDeleted, id)
 	if err != nil {
 		return fmt.Errorf("lock account %d: %w", id, err)
 	}

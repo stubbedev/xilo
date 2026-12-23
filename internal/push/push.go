@@ -90,7 +90,7 @@ func NewClient(base, cache, token string, jobsOverride int) *Client {
 		cache:        cache,
 		token:        token,
 		jobsOverride: jobsOverride,
-		externalDump: os.Getenv("XILO_EXTERNAL_DUMP") == "1",
+		externalDump: os.Getenv(EnvExternalDump) == "1",
 	}
 }
 
@@ -450,7 +450,7 @@ func (p *pathPush) flush(ctx context.Context, window []chunk.Chunk) {
 		for i, ch := range window {
 			hashes[i] = ch.Hash
 		}
-		need, err := p.c.missing(ctx, "get-missing-chunks", hashes)
+		need, err := p.c.missing(ctx, api.RouteMissingChunks, hashes)
 		if err != nil {
 			p.fail(err)
 			return
@@ -483,7 +483,7 @@ func (c *Client) pushWhole(ctx context.Context, in pathInfo, params chunk.Params
 	ch := chunk.Chunk{Hash: chunk.Hash(data), Data: data}
 	have := filter != nil && filter.Has(ch.Hash)
 	if filter == nil {
-		miss, err := c.missing(ctx, "get-missing-chunks", []string{ch.Hash})
+		miss, err := c.missing(ctx, api.RouteMissingChunks, []string{ch.Hash})
 		if err != nil {
 			return err
 		}
@@ -633,7 +633,7 @@ func checkNarHash(o dumpOpts, in pathInfo, sum []byte) error {
 	if err != nil {
 		return nil // unparseable record: let the server be the judge
 	}
-	if got := "sha256:" + narinfo.Base32Encode(sum); got != want {
+	if got := narinfo.HashPrefix + narinfo.Base32Encode(sum); got != want {
 		return fmt.Errorf("%w: %s (got %s, nix says %s)", errNarMismatch, in.Path, got, want)
 	}
 	return nil

@@ -19,7 +19,7 @@ func hex64(b byte) string { return strings.Repeat(string("0123456789abcdef"[b%16
 func isolateState(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "state")
-	t.Setenv("XILO_CACHE_DIR", dir)
+	t.Setenv(EnvCacheDir, dir)
 	return dir
 }
 
@@ -129,7 +129,7 @@ func TestManifestRejectsCorruptFile(t *testing.T) {
 }
 
 func TestManifestNoStateDir(t *testing.T) {
-	t.Setenv("XILO_CACHE_DIR", "")
+	t.Setenv(EnvCacheDir, "")
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CACHE_HOME", "")
 	p := chunk.Default()

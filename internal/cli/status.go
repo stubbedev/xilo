@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/push"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // statusCmd answers "what is this machine set up to do?" in one screen.
@@ -77,7 +77,7 @@ func statusCmd() *cobra.Command {
 // serverHealth is a one-word reachability probe, so an unreachable server is
 // distinguishable from a rejected token.
 func serverHealth(ctx context.Context, url string) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(url, "/")+"/healthz", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(url, "/")+api.RouteHealth, nil)
 	if err != nil {
 		return styleWarn("unreachable")
 	}
@@ -113,18 +113,18 @@ func statusIdentity(row func(string, string), url, token string) {
 // "manage" they are minted as, matching the dashboard.
 func displayPerms(who *api.WhoamiResp) []string {
 	manage := true
-	for _, m := range []string{"create", "configure", "destroy"} {
+	for _, m := range store.ManagePerms {
 		manage = manage && slices.Contains(who.Perms, m)
 	}
 	var out []string
 	for _, p := range who.Perms {
-		if manage && slices.Contains([]string{"create", "configure", "destroy"}, p) {
+		if manage && slices.Contains(store.ManagePerms, p) {
 			continue
 		}
 		out = append(out, p)
 	}
 	if manage {
-		out = append(out, "manage")
+		out = append(out, store.PermManage)
 	}
 	return out
 }
@@ -138,9 +138,9 @@ func expiryNote(expires int64) string {
 	t := time.Unix(expires, 0)
 	days := int(time.Until(t).Hours() / 24)
 	if days < 0 {
-		return styleWarn("expired " + t.Format("2006-01-02"))
+		return styleWarn("expired " + t.Format(time.DateOnly))
 	}
-	return styleDim(fmt.Sprintf("expires %s (%d days)", t.Format("2006-01-02"), days))
+	return styleDim(fmt.Sprintf("expires %s (%d days)", t.Format(time.DateOnly), days))
 }
 
 // statusCache describes the default push/pull target.
@@ -159,18 +159,18 @@ func statusCache(ctx context.Context, row func(string, string), url, cache, toke
 func statusLocalNix(row func(string, string), url, cache string) {
 	body, err := readIfExists(nixConfPath())
 	if err != nil {
-		row("nix.conf", styleWarn(err.Error()))
+		row(nixConfName, styleWarn(err.Error()))
 		return
 	}
 	block := parseManagedBlock(body)
 	subs, keys := block.substituters(), block.keys()
 	switch {
 	case len(subs) == 0:
-		row("nix.conf", styleDim("no xilo substituters — run `xilo use <account>/<cache>`"))
-	case cache != "" && !slices.Contains(subs, strings.TrimRight(url, "/")+"/c/"+cache):
-		row("nix.conf", styleWarn(cache+" not wired")+styleDim(fmt.Sprintf("  (%d other substituter(s))", len(subs))))
+		row(nixConfName, styleDim("no xilo substituters — run `xilo use <account>/<cache>`"))
+	case cache != "" && !slices.Contains(subs, api.CacheURL(url, cache)):
+		row(nixConfName, styleWarn(cache+" not wired")+styleDim(fmt.Sprintf("  (%d other substituter(s))", len(subs))))
 	default:
-		row("nix.conf", styleOK(fmt.Sprintf("%d substituter(s), %d trusted key(s)", len(subs), len(keys))))
+		row(nixConfName, styleOK(fmt.Sprintf("%d substituter(s), %d trusted key(s)", len(subs), len(keys))))
 	}
 
 	server, _ := parseServer(url)

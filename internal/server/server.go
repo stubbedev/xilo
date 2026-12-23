@@ -21,7 +21,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/klauspost/compress/zstd"
-
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
 	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/storage"
@@ -169,17 +169,17 @@ func (s *Server) registerRoutes(mux router) {
 	// else falls through to the cache mux.
 	// Caches mount under /c/{account}/{cache}/… so account slugs never fight
 	// top-level routes for names.
-	mux.HandleFunc("GET /c/{account}/{cache}/nix-cache-info", s.handleCacheInfo)
-	mux.HandleFunc("GET /c/{account}/{cache}/nar/{id}", s.handleNar)
-	mux.HandleFunc("GET /c/{account}/{cache}/{file}", s.handleNarinfo) // *.narinfo
+	mux.HandleFunc(onGet+api.RouteCacheInfo, s.handleCacheInfo)
+	mux.HandleFunc(onGet+api.RouteNar, s.handleNar)
+	mux.HandleFunc(onGet+api.RouteNarinfo, s.handleNarinfo) // *.narinfo
 
 	// Push API.
-	mux.HandleFunc("GET /c/{account}/{cache}/api/config", s.handleConfig)
-	mux.HandleFunc("POST /c/{account}/{cache}/api/get-missing-paths", s.handleMissingPaths)
-	mux.HandleFunc("POST /c/{account}/{cache}/api/get-missing-chunks", s.handleMissingChunks)
-	mux.HandleFunc("GET /c/{account}/{cache}/api/chunk-filter", s.handleChunkFilter)
-	mux.HandleFunc("PUT /c/{account}/{cache}/api/chunk/{hash}", s.handlePutChunk)
-	mux.HandleFunc("PUT /c/{account}/{cache}/api/path", s.handlePutPath)
+	mux.HandleFunc(onGet+api.RoutePushConfig, s.handleConfig)
+	mux.HandleFunc(onPost+api.RouteMissingPaths, s.handleMissingPaths)
+	mux.HandleFunc(onPost+api.RouteMissingChunks, s.handleMissingChunks)
+	mux.HandleFunc(onGet+api.RouteChunkFilter, s.handleChunkFilter)
+	mux.HandleFunc(onPut+api.RouteChunk, s.handlePutChunk)
+	mux.HandleFunc(onPut+api.RoutePath, s.handlePutPath)
 
 	s.registerAdmin(mux)
 	s.registerAdminAPI(mux)
@@ -193,8 +193,8 @@ func (s *Server) registerRoutes(mux router) {
 		views.DevMode = true
 		mux.HandleFunc("GET /dev/events", devEvents)
 	}
-	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.HandleFunc(onGet+api.RouteHealth, s.handleHealth)
+	mux.HandleFunc(onGet+api.RouteMetrics, s.handleMetrics)
 	mux.HandleFunc("GET /", s.handleIndex)
 }
 
@@ -273,7 +273,7 @@ func (s *Server) uiLocale(r *http.Request) string {
 	if u := s.currentUser(r); u != nil && u.Locale != "" {
 		return u.Locale
 	}
-	return views.MatchLocale(r.Header.Get("Accept-Language"))
+	return views.MatchLocale(r.Header.Get(api.HeaderAcceptLanguage))
 }
 
 // isAdminPage reports whether this is a plain GET of an admin page — the only
@@ -281,7 +281,7 @@ func (s *Server) uiLocale(r *http.Request) string {
 // excluded by asking for it with `cache: 'no-store'` at the call site.
 func isAdminPage(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-		strings.HasPrefix(r.URL.Path, "/admin")
+		strings.HasPrefix(r.URL.Path, views.RouteAdmin)
 }
 
 // requestLog writes the finished-request line. Healthy requests (2xx/3xx) go
@@ -445,8 +445,8 @@ func (s *Server) middleware(h http.Handler) http.Handler {
 		// follows an action carries a different Cookie header than the preload
 		// did and cannot be served the copy taken before the change.
 		if isAdminPage(r) {
-			hdr.Set("Cache-Control", "private, max-age=5")
-			hdr.Set("Vary", "Cookie")
+			hdr.Set(api.HeaderCacheControl, "private, max-age=5")
+			hdr.Set(api.HeaderVary, "Cookie")
 		}
 		lw := &logWriter{ResponseWriter: w, status: http.StatusOK}
 		// Resolved up front: a logout has no session left to name by the end.
@@ -473,7 +473,7 @@ func (s *Server) middleware(h http.Handler) http.Handler {
 					s.metrics.reqDurNs.Add(elapsed.Nanoseconds())
 				}
 			}
-			reqLog.request(r.Method, r.URL.Path, lw.status, elapsed, rec != nil, s.cfg.Logging == "quiet")
+			reqLog.request(r.Method, r.URL.Path, lw.status, elapsed, rec != nil, s.cfg.Logging == config.LoggingQuiet)
 			// Activities: successful admin/API mutations only.
 			if lw.status < 400 && !midResponse && auditable(r) && (who.name != "" || !needsSession(r.URL.Path)) {
 				s.recordAudit(r, who, lw.status, elapsed)
@@ -508,7 +508,7 @@ func auditable(r *http.Request) bool {
 // without this anyone could write activity rows. The rest are throttled sign-in
 // steps, and API calls that a missing token fails outright.
 func needsSession(path string) bool {
-	return strings.HasPrefix(path, "/admin/") && path != "/admin/login" && !strings.HasPrefix(path, "/admin/login/")
+	return strings.HasPrefix(path, views.RouteAdmin+"/") && path != views.RouteLogin && !strings.HasPrefix(path, views.RouteLogin+"/")
 }
 
 // actor is who a request acts as. A token-driven API call has the token's name
@@ -548,8 +548,8 @@ func (s *Server) recordAudit(r *http.Request, who actor, status int, elapsed tim
 // devEvents is a keepalive-only SSE stream for the dev reload script (see
 // devReloadScript in layout.templ). Registered only under XILO_DEV.
 func devEvents(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set(api.HeaderContentType, api.MediaEvents)
+	w.Header().Set(api.HeaderCacheControl, "no-cache")
 	rc := http.NewResponseController(w)
 	fmt.Fprint(w, ": ready\n\n")
 	_ = rc.Flush()
@@ -573,7 +573,7 @@ func devEvents(w http.ResponseWriter, r *http.Request) {
 // the mount is exact — dashboard polling, static assets, monitoring probes
 // and scanner junk (/robots.txt, /wp-login.php, …) all stay out of the stats.
 func isCacheTraffic(path string) bool {
-	return strings.HasPrefix(path, "/c/")
+	return strings.HasPrefix(path, api.BinaryCachePath)
 }
 
 // isPushAPI splits the push API off the pull protocol within /c/: pull paths
@@ -671,7 +671,7 @@ func (s *Server) pruneAudit(ctx context.Context, retention time.Duration) {
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" {
-		http.Redirect(w, r, "/admin", http.StatusFound)
+		http.Redirect(w, r, views.RouteAdmin, http.StatusFound)
 		return
 	}
 	s.notFoundNegotiated(w, r)
@@ -680,7 +680,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 // notFoundNegotiated writes a styled 404 for browsers, plain text for API
 // clients (nix).
 func (s *Server) notFoundNegotiated(w http.ResponseWriter, r *http.Request) {
-	if strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if strings.Contains(r.Header.Get(api.HeaderAccept), api.MediaHTML) {
 		s.notFound(w, r)
 		return
 	}
@@ -704,7 +704,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db error", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set(api.HeaderContentType, api.MediaText)
 	w.Write([]byte("ok\n"))
 }
 
@@ -743,7 +743,7 @@ func (s *Server) resolveStorage(name string) (string, error) {
 
 // cache resolves the /c/{account}/{cache} path segments, writing 404 if unknown.
 func (s *Server) cache(w http.ResponseWriter, r *http.Request) (*store.Cache, bool) {
-	ref := cacheRef{account: r.PathValue("account"), name: r.PathValue("cache")}
+	ref := cacheRef{account: r.PathValue(api.ParamAccount), name: r.PathValue(api.ParamCache)}
 	c, err := s.cacheRows.through(s.db, ref, unitWeight, func() (*store.Cache, error) {
 		return s.db.GetCache(r.Context(), ref.account, ref.name)
 	})

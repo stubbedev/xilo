@@ -41,7 +41,7 @@ func TestWatchKeepsAQueuedPathAliveThroughAGarbageCollection(t *testing.T) {
 	if _, err := exec.LookPath("nix-store"); err != nil {
 		testenv.Need(t, "nix-store on PATH", err.Error())
 	}
-	t.Setenv("XILO_CACHE_DIR", t.TempDir())
+	t.Setenv(push.EnvCacheDir, t.TempDir())
 	queued := addToStore(t)
 	failed := filepath.Join(filepath.Dir(queued), strings.Repeat("0", 32)+"-a-build-that-failed")
 
@@ -80,7 +80,7 @@ func TestWatchKeepsAQueuedPathAliveThroughAGarbageCollection(t *testing.T) {
 	if batch := <-started; !slices.Equal(batch, []string{queued}) {
 		t.Fatalf("pushing %v, want only the valid queued path %s", batch, queued)
 	}
-	if roots := rootsOf(t, queued); !strings.Contains(roots, os.Getenv("XILO_CACHE_DIR")) {
+	if roots := rootsOf(t, queued); !strings.Contains(roots, os.Getenv(push.EnvCacheDir)) {
 		t.Fatalf("%s not rooted by the watcher while it was queued:\n%s", queued, roots)
 	}
 	if out, err := exec.Command("nix-store", "--delete", queued).CombinedOutput(); err == nil {
@@ -98,7 +98,7 @@ func TestWatchKeepsAQueuedPathAliveThroughAGarbageCollection(t *testing.T) {
 	if !slices.Equal(pushed, []string{queued}) {
 		t.Fatalf("pushed %v, want %s", pushed, queued)
 	}
-	if roots := rootsOf(t, queued); strings.Contains(roots, os.Getenv("XILO_CACHE_DIR")) {
+	if roots := rootsOf(t, queued); strings.Contains(roots, os.Getenv(push.EnvCacheDir)) {
 		t.Fatalf("%s still rooted by the watcher after it was pushed:\n%s", queued, roots)
 	}
 }

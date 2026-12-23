@@ -8,6 +8,7 @@ import (
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/narinfo"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 func TestPrivateCachesAreNotSharedCacheable(t *testing.T) {
@@ -16,7 +17,7 @@ func TestPrivateCachesAreNotSharedCacheable(t *testing.T) {
 		if _, err := db.CreateCache("default", name, public, 40); err != nil {
 			t.Fatal(err)
 		}
-		tok, _, err := db.CreateToken(0, name, []string{"default/" + name}, []string{"pull", "push"}, 0)
+		tok, _, err := db.CreateToken(0, name, []string{"default/" + name}, []string{store.PermPull, store.PermPush}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -29,8 +30,8 @@ func TestPrivateCachesAreNotSharedCacheable(t *testing.T) {
 			for range 2 {
 				resp := rawGet(t, ts, "/c/default/"+name+path, "", tok)
 				resp.Body.Close()
-				if got, _, _ := strings.Cut(resp.Header.Get("Cache-Control"), ","); got != want {
-					t.Errorf("%s%s: Cache-Control %q, want %s", name, path, resp.Header.Get("Cache-Control"), want)
+				if got, _, _ := strings.Cut(resp.Header.Get(api.HeaderCacheControl), ","); got != want {
+					t.Errorf("%s%s: Cache-Control %q, want %s", name, path, resp.Header.Get(api.HeaderCacheControl), want)
 				}
 			}
 		}

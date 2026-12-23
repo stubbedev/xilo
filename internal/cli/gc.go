@@ -25,7 +25,7 @@ func gcCmd() *cobra.Command {
 			var res api.GCResp
 			if apic != nil {
 				req := api.GCReq{EvictOlderThan: int64(olderThan.Seconds())}
-				if err := apic.do(http.MethodPost, "/api/v1/gc", req, &res); err != nil {
+				if err := apic.do(http.MethodPost, api.RouteGC, req, &res); err != nil {
 					return err
 				}
 			} else {

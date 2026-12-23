@@ -22,7 +22,7 @@ import (
 type Account struct {
 	ID      int64
 	Slug    string
-	Kind    string // "org"; historic "user" rows are migrated on open
+	Kind    string // KindOrg; historic "user" rows are migrated on open
 	PlanID  int64  // 0 = no plan (unlimited)
 	Created int64
 }
@@ -34,8 +34,11 @@ type AccountMember struct {
 	AccountID int64
 	UserID    int64
 	UserName  string
-	Role      string // "owner" (creator, fixed) | "admin" | "user"
+	Role      string // RoleOwner (creator, fixed) | RoleAdmin | RoleUser
 }
+
+// KindOrg is the only account kind.
+const KindOrg = "org"
 
 // ValidSlug reports whether s can name an account (or user — one pool).
 // Caches mount under /c/, so slugs never collide with top-level routes and
@@ -107,7 +110,7 @@ func (db *DB) EnsureAccount(slug, kind string) (*Account, error) {
 // CreateOrg creates an organization with its owner and plan (0 = none) in one
 // step, so a name someone else took meanwhile is refused rather than joined.
 func (db *DB) CreateOrg(slug string, ownerID, planID int64) (*Account, error) {
-	a := &Account{Slug: slug, Kind: "org", Created: time.Now().Unix()}
+	a := &Account{Slug: slug, Kind: KindOrg, Created: time.Now().Unix()}
 	if err := db.write(func(tx *sql.Tx) error { return createOrg(tx, a, ownerID, planID) }); err != nil {
 		return nil, err
 	}
@@ -152,7 +155,7 @@ func activateAccount(tx *sql.Tx, a *Account) (created bool, err error) {
 		if err := emptyAccount(tx, id, a.Slug); err != nil {
 			return false, err
 		}
-		res, err = tx.Exec(`UPDATE accounts SET status='active', created=?, plan_id=0 WHERE id=? AND status='deleted'`, a.Created, id)
+		res, err = tx.Exec(`UPDATE accounts SET status=`+sqlActive+`, created=?, plan_id=0 WHERE id=? AND status=`+sqlDeleted, a.Created, id)
 	}
 	if err != nil {
 		return false, fmt.Errorf("create account %s: %w", a.Slug, err)
@@ -164,7 +167,7 @@ func activateAccount(tx *sql.Tx, a *Account) (created bool, err error) {
 		}
 		created = n > 0
 	}
-	if err := tx.QueryRow(`SELECT id, kind, plan_id, created FROM accounts WHERE slug=? AND status<>'deleted'`, a.Slug).
+	if err := tx.QueryRow(`SELECT id, kind, plan_id, created FROM accounts WHERE slug=? AND status<>`+sqlDeleted, a.Slug).
 		Scan(&a.ID, &a.Kind, &a.PlanID, &a.Created); err != nil {
 		return false, fmt.Errorf("read account %s: %w", a.Slug, err)
 	}
@@ -219,7 +222,7 @@ func emptyAccount(tx *sql.Tx, id int64, slug string) error {
 // historical id references intact).
 func (db *DB) GetAccount(slug string) (*Account, error) {
 	var a Account
-	err := db.r.QueryRow(`SELECT id, slug, kind, plan_id, created FROM accounts WHERE slug=? AND status<>'deleted'`, slug).
+	err := db.r.QueryRow(`SELECT id, slug, kind, plan_id, created FROM accounts WHERE slug=? AND status<>`+sqlDeleted, slug).
 		Scan(&a.ID, &a.Slug, &a.Kind, &a.PlanID, &a.Created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -229,7 +232,7 @@ func (db *DB) GetAccount(slug string) (*Account, error) {
 
 func (db *DB) GetAccountByID(id int64) (*Account, error) {
 	var a Account
-	err := db.r.QueryRow(`SELECT id, slug, kind, plan_id, created FROM accounts WHERE id=? AND status<>'deleted'`, id).
+	err := db.r.QueryRow(`SELECT id, slug, kind, plan_id, created FROM accounts WHERE id=? AND status<>`+sqlDeleted, id).
 		Scan(&a.ID, &a.Slug, &a.Kind, &a.PlanID, &a.Created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -254,11 +257,11 @@ func setAccountPlan(tx *sql.Tx, id, planID int64) error {
 // ListAccounts and UserAccounts hide soft-deleted accounts — a deleted org
 // must not surface in nav, token scoping, or the admin listings.
 func (db *DB) ListAccounts() ([]Account, error) {
-	return db.listAccounts(`SELECT id, slug, kind, plan_id, created FROM accounts WHERE status<>'deleted' ORDER BY slug`)
+	return db.listAccounts(`SELECT id, slug, kind, plan_id, created FROM accounts WHERE status<>` + sqlDeleted + ` ORDER BY slug`)
 }
 
 const userAccountsQuery = `SELECT a.id, a.slug, a.kind, a.plan_id, a.created FROM accounts a
-		JOIN account_members m ON m.account_id = a.id WHERE m.user_id=? AND a.status<>'deleted' ORDER BY a.slug`
+		JOIN account_members m ON m.account_id = a.id WHERE m.user_id=? AND a.status<>` + sqlDeleted + ` ORDER BY a.slug`
 
 // UserAccounts lists the accounts a user belongs to.
 func (db *DB) UserAccounts(userID int64) ([]Account, error) {
@@ -267,7 +270,7 @@ func (db *DB) UserAccounts(userID int64) ([]Account, error) {
 
 const ownedAccountsQuery = `SELECT a.id, a.slug, a.kind, a.plan_id, a.created FROM accounts a
 		JOIN account_members m ON m.account_id = a.id
-		WHERE m.user_id=? AND m.role='owner' AND a.status<>'deleted' ORDER BY a.slug`
+		WHERE m.user_id=? AND m.role=` + sqlOwner + ` AND a.status<>` + sqlDeleted + ` ORDER BY a.slug`
 
 // OwnedAccounts lists the accounts a user owns, leaving out those someone else
 // added them to.
@@ -316,13 +319,13 @@ func (db *DB) DeleteOrg(id int64) error {
 			return err
 		}
 		var one int
-		if tx.QueryRow(`SELECT 1 FROM users WHERE username=? AND status<>'deleted'`, slug).Scan(&one) == nil {
+		if tx.QueryRow(`SELECT 1 FROM users WHERE username=? AND status<>`+sqlDeleted, slug).Scan(&one) == nil {
 			return ErrOwnWorkspace
 		}
 		if err := emptyAccount(tx, id, slug); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE accounts SET status='deleted' WHERE id=?`, id); err != nil {
+		if _, err := tx.Exec(`UPDATE accounts SET status=`+sqlDeleted+` WHERE id=?`, id); err != nil {
 			return fmt.Errorf("delete account %s: %w", slug, err)
 		}
 		return nil
@@ -336,7 +339,7 @@ func (db *DB) DeleteOrg(id int64) error {
 // exactly their owner — extra members are refused here, not just hidden in
 // the UI.
 func (db *DB) SetMember(accountID, userID int64, role string) error {
-	if role != "admin" && role != "user" {
+	if role != RoleAdmin && role != RoleUser {
 		return ErrBadRole
 	}
 	return db.write(func(tx *sql.Tx) error {
@@ -345,7 +348,7 @@ func (db *DB) SetMember(accountID, userID int64, role string) error {
 		}
 		var cur string
 		isMember := tx.QueryRow(`SELECT role FROM account_members WHERE account_id=? AND user_id=?`, accountID, userID).Scan(&cur) == nil
-		if isMember && cur == "owner" {
+		if isMember && cur == RoleOwner {
 			return ErrOwnerRole
 		}
 		if !isMember {
@@ -362,9 +365,9 @@ func (db *DB) SetMember(accountID, userID int64, role string) error {
 // MakeOwner records the account's owner — its original creator. Exactly one
 // per account, set at creation time, never transferable.
 const claimUnowned = `INSERT INTO account_members (account_id, user_id, role)
-	SELECT a.id, u.id, 'owner' FROM accounts a
-	JOIN users u ON u.id = (SELECT MIN(id) FROM users WHERE role='superadmin' AND status='active')
-	WHERE a.status<>'deleted'
+	SELECT a.id, u.id, ` + sqlOwner + ` FROM accounts a
+	JOIN users u ON u.id = (SELECT MIN(id) FROM users WHERE role=` + sqlSuperadmin + ` AND status=` + sqlActive + `)
+	WHERE a.status<>` + sqlDeleted + `
 	AND NOT EXISTS (SELECT 1 FROM account_members m WHERE m.account_id = a.id)`
 
 func (db *DB) SetSingleTenant(on bool) { db.singleTenant = on }
@@ -388,7 +391,7 @@ func (db *DB) MakeOwner(accountID, userID int64) error {
 
 func makeOwner(tx *sql.Tx, accountID, userID int64) error {
 	var owner int64
-	switch err := tx.QueryRow(`SELECT user_id FROM account_members WHERE account_id=? AND role='owner'`, accountID).Scan(&owner); {
+	switch err := tx.QueryRow(`SELECT user_id FROM account_members WHERE account_id=? AND role=`+sqlOwner, accountID).Scan(&owner); {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return fmt.Errorf("look up the owner of account %d: %w", accountID, err)
@@ -397,8 +400,8 @@ func makeOwner(tx *sql.Tx, accountID, userID int64) error {
 	default:
 		return ErrHasOwner
 	}
-	if _, err := tx.Exec(`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,'owner')
-		 ON CONFLICT (account_id, user_id) DO UPDATE SET role='owner'`, accountID, userID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,`+sqlOwner+`)
+		 ON CONFLICT (account_id, user_id) DO UPDATE SET role=`+sqlOwner, accountID, userID); err != nil {
 		return fmt.Errorf("make user %d the owner of account %d: %w", userID, accountID, err)
 	}
 	return nil
@@ -409,7 +412,7 @@ func makeOwner(tx *sql.Tx, accountID, userID int64) error {
 func (db *DB) RemoveMember(accountID, userID int64) error {
 	return db.write(func(tx *sql.Tx) error {
 		var cur string
-		if tx.QueryRow(`SELECT role FROM account_members WHERE account_id=? AND user_id=?`, accountID, userID).Scan(&cur) == nil && cur == "owner" {
+		if tx.QueryRow(`SELECT role FROM account_members WHERE account_id=? AND user_id=?`, accountID, userID).Scan(&cur) == nil && cur == RoleOwner {
 			return ErrOwnerLocked
 		}
 		_, err := tx.Exec(`DELETE FROM account_members WHERE account_id=? AND user_id=?`, accountID, userID)
@@ -427,7 +430,7 @@ func (db *DB) OwnsOrgs(userID int64) bool {
 	return db.r.QueryRow(`SELECT 1 FROM account_members m
 		JOIN accounts a ON a.id = m.account_id
 		JOIN users u ON u.id = m.user_id
-		WHERE m.user_id=? AND m.role='owner' AND a.status<>'deleted' AND a.slug <> u.username`, userID).Scan(&one) == nil
+		WHERE m.user_id=? AND m.role=`+sqlOwner+` AND a.status<>`+sqlDeleted+` AND a.slug <> u.username`, userID).Scan(&one) == nil
 }
 
 // ListMembers returns an account's members with usernames.
@@ -501,6 +504,13 @@ const (
 	StatusSuspended = "suspended" // nothing serves at all
 )
 
+const (
+	sqlDeleted    = "'" + StatusDeleted + "'"
+	sqlActive     = "'" + StatusActive + "'"
+	sqlOwner      = "'" + RoleOwner + "'"
+	sqlSuperadmin = "'" + RoleSuperadmin + "'"
+)
+
 // ErrBadStatus rejects a status the lifecycle does not define, so a typo in a
 // form cannot quietly park an account in a state nothing checks for.
 var ErrBadStatus = errors.New("unknown account status")
@@ -525,7 +535,7 @@ func (db *DB) SetAccountStatus(accountID int64, status string) error {
 		return ErrBadStatus
 	}
 	return db.write(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE accounts SET status=? WHERE id=? AND status<>'deleted'`, status, accountID)
+		res, err := tx.Exec(`UPDATE accounts SET status=? WHERE id=? AND status<>`+sqlDeleted, status, accountID)
 		if err != nil {
 			return err
 		}

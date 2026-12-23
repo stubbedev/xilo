@@ -6,12 +6,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/xilo/internal/api"
 )
 
 func TestAPIClientDo(t *testing.T) {
 	var gotAuth, gotMethod, gotBody string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
+		gotAuth = r.Header.Get(api.HeaderAuthorization)
 		gotMethod = r.Method
 		buf := make([]byte, r.ContentLength)
 		if r.ContentLength > 0 {
@@ -72,11 +74,11 @@ func TestAPIClientDo(t *testing.T) {
 }
 
 func TestDefaultCacheFromEnv(t *testing.T) {
-	t.Setenv("XILO_CACHE", "acme/prod")
+	t.Setenv(envCache, "acme/prod")
 	if got := defaultCache(); got != "acme/prod" {
 		t.Fatalf("defaultCache = %q", got)
 	}
-	os.Unsetenv("XILO_CACHE")
+	os.Unsetenv(envCache)
 	// Without env and without a saved profile it resolves to "" — just must
 	// not panic reading the (absent) client config.
 	_ = defaultCache()

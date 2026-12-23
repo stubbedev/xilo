@@ -1,6 +1,7 @@
 package views
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/stubbedev/xilo/internal/store"
@@ -119,7 +120,7 @@ var ttlPresets = []struct {
 // expiry (the handler's empty-keeps-current contract).
 templ TTLSelect(t *store.Token) {
 	@selectbox.SelectBox() {
-		@selectbox.Trigger(selectbox.TriggerProps{Name: "ttl"}) {
+		@selectbox.Trigger(selectbox.TriggerProps{Name: FieldTTL}) {
 			@selectbox.Value(selectbox.ValueProps{Placeholder: T(ctx, "ttl.keep")})
 		}
 		@selectbox.Content(selectbox.ContentProps{NoSearch: noSearch(len(ttlPresets))}) {
@@ -146,7 +147,7 @@ templ UnitInput(name, value, placeholder, valueLabel, unitLabel string) {
 	<div class="flex h-9 w-full items-center rounded-md border border-input bg-transparent shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30">
 		<div class="min-w-0 flex-1">
 			@input.Input(input.Props{
-				Name: name + "_value", Type: input.TypeNumber, Value: value, Placeholder: placeholder,
+				Name: name + SuffixValue, Type: input.TypeNumber, Value: value, Placeholder: placeholder,
 				Class:      "h-9 rounded-none border-0 bg-transparent shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent",
 				Attributes: templ.Attributes{"min": "0", "step": "1", "autocomplete": "off", "aria-label": valueLabel},
 			})
@@ -158,7 +159,7 @@ templ UnitInput(name, value, placeholder, valueLabel, unitLabel string) {
 		<div class="w-24 shrink-0">
 			@selectbox.SelectBox() {
 				@selectbox.Trigger(selectbox.TriggerProps{
-					Name:       name + "_unit",
+					Name:       name + SuffixUnit,
 					Class:      "h-9 rounded-none border-0 bg-transparent px-2.5 shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent",
 					Attributes: templ.Attributes{"aria-label": unitLabel},
 				}) {
@@ -179,16 +180,15 @@ templ UnitInput(name, value, placeholder, valueLabel, unitLabel string) {
 // size box means no cap, so the placeholder says so where the value goes.
 templ DurationInput(name string, secs int64) {
 	@UnitInput(name, durValue(secs), T(ctx, "unit.forever"), T(ctx, "unit.duration"), T(ctx, "unit.duration")) {
-		@unitItem(name, "h", T(ctx, "unit.hours"), secs)
-		@unitItem(name, "d", T(ctx, "unit.days"), secs)
-		@unitItem(name, "mo", T(ctx, "unit.months"), secs)
-		@unitItem(name, "y", T(ctx, "unit.years"), secs)
+		@unitItems(DurationUnits, durUnit(secs))
 	}
 }
 
-templ unitItem(name, unit, label string, secs int64) {
-	@selectbox.Item(selectbox.ItemProps{Value: unit, Selected: durUnit(secs) == unit}) {
-		{ label }
+templ unitItems(units []Unit, selected string) {
+	for _, u := range slices.Backward(units) {
+		@selectbox.Item(selectbox.ItemProps{Value: u.Name, Selected: selected == u.Name}) {
+			{ T(ctx, u.labelKey) }
+		}
 	}
 }
 
@@ -196,15 +196,7 @@ templ unitItem(name, unit, label string, secs int64) {
 // "<name>_value" and "<name>_unit".
 templ SizeInput(name string, bytes int64) {
 	@UnitInput(name, sizeValue(bytes), T(ctx, "unit.unlimited"), T(ctx, "paths.size"), T(ctx, "paths.size")) {
-		@sizeUnitItem(name, "MiB", T(ctx, "unit.mib"), bytes)
-		@sizeUnitItem(name, "GiB", T(ctx, "unit.gib"), bytes)
-		@sizeUnitItem(name, "TiB", T(ctx, "unit.tib"), bytes)
-	}
-}
-
-templ sizeUnitItem(name, unit, label string, bytes int64) {
-	@selectbox.Item(selectbox.ItemProps{Value: unit, Selected: sizeUnit(bytes) == unit}) {
-		{ label }
+		@unitItems(SizeUnits, sizeUnit(bytes))
 	}
 }
 
@@ -220,7 +212,7 @@ templ PriorityField(value int) {
 // label beside it.
 templ PriorityInput(value int) {
 	@input.Input(input.Props{
-		ID: "priority", Name: "priority", Type: input.TypeNumber, Value: strconv.Itoa(value),
+		ID: "priority", Name: FieldPriority, Type: input.TypeNumber, Value: strconv.Itoa(value),
 		Attributes: templ.Attributes{"min": "1", "max": "100", "autocomplete": "off"},
 	})
 }
@@ -238,7 +230,7 @@ templ VisibilitySwitch(private bool) {
 // VisibilityToggle is that switch alone, for a settings row that carries its
 // own label beside it.
 templ VisibilityToggle(private bool) {
-	@switchcomp.Switch(switchcomp.Props{ID: "cache-private", Name: "private", Value: "on", Checked: private})
+	@switchcomp.Switch(switchcomp.Props{ID: "cache-private", Name: FieldPrivate, Value: "on", Checked: private})
 }
 
 // VisibilitySelect is the same setting as a named choice rather than a switch:
@@ -250,7 +242,7 @@ templ VisibilityToggle(private bool) {
 // the field name stays the one every other visibility control posts.
 templ VisibilitySelect(public bool) {
 	@selectbox.SelectBox() {
-		@selectbox.Trigger(selectbox.TriggerProps{ID: "cache-private", Name: "private", Attributes: templ.Attributes{"aria-label": T(ctx, "caches.visibility")}}) {
+		@selectbox.Trigger(selectbox.TriggerProps{ID: "cache-private", Name: FieldPrivate, Attributes: templ.Attributes{"aria-label": T(ctx, "caches.visibility")}}) {
 			@selectbox.Value(selectbox.ValueProps{})
 		}
 		@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
@@ -290,7 +282,7 @@ templ ExpiryField(dlgID string, t *store.Token) {
 	@Field("", T(ctx, "tokens.expiry")) {
 		<div class="group/expiry space-y-2">
 			@SwitchGroup() {
-				@PermSwitchID(dlgID+"-permanent", "permanent", "on", T(ctx, "tokens.permanent"), tokenPermanent(t))
+				@PermSwitchID(dlgID+"-permanent", FieldPermanent, "on", T(ctx, "tokens.permanent"), tokenPermanent(t))
 			}
 			<div class="group-has-[:checked]/expiry:hidden">
 				@TTLSelect(t)

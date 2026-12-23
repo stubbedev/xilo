@@ -19,8 +19,9 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
+	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/storage"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -138,9 +139,9 @@ func TestFuzzyMatch(t *testing.T) {
 
 func TestSortTokensAndParams(t *testing.T) {
 	toks := []store.Token{
-		{Name: "b", Perms: []string{"push"}, Caches: []string{"z"}, Expires: 0},
-		{Name: "a", Perms: []string{"pull"}, Caches: []string{"y"}, Expires: 100, Revoked: true},
-		{Name: "C", Perms: []string{"pull", "push"}, Caches: []string{"x"}, Expires: 50},
+		{Name: "b", Perms: []string{store.PermPush}, Caches: []string{"z"}, Expires: 0},
+		{Name: "a", Perms: []string{store.PermPull}, Caches: []string{"y"}, Expires: 100, Revoked: true},
+		{Name: "C", Perms: []string{store.PermPull, store.PermPush}, Caches: []string{"x"}, Expires: 50},
 	}
 	sortTokens(toks, "name", "asc")
 	if toks[0].Name != "a" || toks[1].Name != "b" || toks[2].Name != "C" {
@@ -197,11 +198,11 @@ func TestPageParams(t *testing.T) {
 }
 
 func TestMakePager(t *testing.T) {
-	p := makePager("/admin", map[string][]string{"q": {"x"}}, "g", 2, 5)
+	p := makePager(views.RouteAdmin, map[string][]string{"q": {"x"}}, "g", 2, 5)
 	if p.Prev == "" || p.Next == "" || !strings.Contains(p.Next, "g%5Bnumber%5D=3") || !strings.Contains(p.Prev, "q=x") {
 		t.Errorf("pager mid: %+v", p)
 	}
-	p = makePager("/admin", nil, "g", 1, 1)
+	p = makePager(views.RouteAdmin, nil, "g", 1, 1)
 	if p.Prev != "" || p.Next != "" {
 		t.Errorf("pager single page: %+v", p)
 	}
@@ -256,15 +257,15 @@ func TestSmallHelpers(t *testing.T) {
 	}
 	// isCacheTraffic
 	for path, want := range map[string]bool{
-		"/":                        false,
-		"/admin":                   false,
-		"/admin/status":            false,
-		"/static/x.css":            false,
-		"/healthz":                 false,
-		"/metrics":                 false,
-		"/favicon.ico":             false,
-		"/c/default/c/nar/abc.nar": true,
-		"/c/default/c/api/config":  true,
+		"/":               false,
+		views.RouteAdmin:  false,
+		views.RouteStatus: false,
+		"/static/x.css":   false,
+		api.RouteHealth:   false,
+		api.RouteMetrics:  false,
+		"/favicon.ico":    false,
+		api.Link(api.RouteNar, "default", "c", "abc.nar"): true,
+		api.Link(api.RoutePushConfig, "default", "c"):     true,
 	} {
 		if got := isCacheTraffic(path); got != want {
 			t.Errorf("isCacheTraffic(%q) = %v want %v", path, got, want)
@@ -286,7 +287,7 @@ func TestMiddlewarePanicAndLogging(t *testing.T) {
 		panic("boom")
 	}))
 	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/c/default/c/nar/x.nar", nil))
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, api.Link(api.RouteNar, "default", "c", "x.nar"), nil))
 	if rr.Code != 500 {
 		t.Fatalf("panic → %d want 500", rr.Code)
 	}
@@ -298,7 +299,7 @@ func TestMiddlewarePanicAndLogging(t *testing.T) {
 		panic("late boom")
 	}))
 	rr = httptest.NewRecorder()
-	rec := serveRecovering(h, rr, httptest.NewRequest(http.MethodGet, "/c/default/c/nar/x.nar", nil))
+	rec := serveRecovering(h, rr, httptest.NewRequest(http.MethodGet, api.Link(api.RouteNar, "default", "c", "x.nar"), nil))
 	if err, _ := rec.(error); !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("late panic propagated %v, want http.ErrAbortHandler", rec)
 	}
@@ -310,9 +311,9 @@ func TestMiddlewarePanicAndLogging(t *testing.T) {
 	// count as neither
 	before, beforePush := s.metrics.reqTotal.Load(), s.metrics.pushReq.Load()
 	ok := s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hi")) }))
-	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/c/default/c/nix-cache-info", nil))
-	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/c/default/c/api/config", nil))
-	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/admin", nil))
+	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, api.Link(api.RouteCacheInfo, "default", "c"), nil))
+	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, api.Link(api.RoutePushConfig, "default", "c"), nil))
+	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, views.RouteAdmin, nil))
 	ok.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
 	if got := s.metrics.reqTotal.Load(); got != before+1 {
 		t.Fatalf("reqTotal delta = %d want 1", got-before)
@@ -385,12 +386,12 @@ func TestRequestLogCollectsHealthyLines(t *testing.T) {
 		out:  &lineBuffer{w: &stdout, every: time.Hour},
 		errs: &lineBuffer{w: &stderr, every: time.Hour},
 	}
-	l.request("GET", "/ok", 200, 0, false, false)
-	l.request("GET", "/missing", 404, 0, false, false)
+	l.request(http.MethodGet, "/ok", 200, 0, false, false)
+	l.request(http.MethodGet, "/missing", 404, 0, false, false)
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("lines written before a flush\nstdout: %s\nstderr: %s", &stdout, &stderr)
 	}
-	l.request("GET", "/failed", 500, 0, false, false)
+	l.request(http.MethodGet, "/failed", 500, 0, false, false)
 	if got, want := stderr.String(), "GET /missing 404 0s\nGET /failed 500 0s\n"; got != want {
 		t.Fatalf("stderr after a 500 = %q want %q", got, want)
 	}
@@ -405,7 +406,7 @@ func TestRequestLogCollectsHealthyLines(t *testing.T) {
 	var full bytes.Buffer
 	b := &lineBuffer{w: &full, every: time.Hour}
 	for full.Len() == 0 {
-		b.request("GET", "/a-path-long-enough-to-fill-the-buffer-in-few-lines", 200, 0, false)
+		b.request(http.MethodGet, "/a-path-long-enough-to-fill-the-buffer-in-few-lines", 200, 0, false)
 	}
 	if full.Len() < logFlushBytes {
 		t.Fatalf("buffer flushed at %d bytes, before reaching %d", full.Len(), logFlushBytes)
@@ -429,7 +430,7 @@ func TestRequestLineFormat(t *testing.T) {
 		2540400 * time.Hour,
 	} {
 		want := "GET /x 200 " + d.Round(time.Millisecond).String() + "\n"
-		if got := string(appendRequestLine(nil, "GET", "/x", 200, d)); got != want {
+		if got := string(appendRequestLine(nil, http.MethodGet, "/x", 200, d)); got != want {
 			t.Errorf("d=%v: got %q want %q", d, got, want)
 		}
 	}
@@ -437,7 +438,7 @@ func TestRequestLineFormat(t *testing.T) {
 	for range 10000 {
 		d := time.Duration(rng.Int63n(int64(48 * time.Hour)))
 		want := "POST /p 404 " + d.Round(time.Millisecond).String() + "\n"
-		if got := string(appendRequestLine(nil, "POST", "/p", 404, d)); got != want {
+		if got := string(appendRequestLine(nil, http.MethodPost, "/p", 404, d)); got != want {
 			t.Fatalf("d=%v: got %q want %q", d, got, want)
 		}
 	}
@@ -446,8 +447,8 @@ func TestRequestLineFormat(t *testing.T) {
 func TestRequestLogAllocations(t *testing.T) {
 	l := newRequestLog(io.Discard, io.Discard)
 	run := func() {
-		l.request("GET", "/c/a/c/nix/store/0aaaa-hello-2.12.1.drv", 200, 3*time.Millisecond, false, false)
-		l.request("POST", "/admin/orgs", 500, time.Second+time.Millisecond, false, true)
+		l.request(http.MethodGet, "/c/a/c/nix/store/0aaaa-hello-2.12.1.drv", 200, 3*time.Millisecond, false, false)
+		l.request(http.MethodPost, views.RouteOrgs, 500, time.Second+time.Millisecond, false, true)
 	}
 	run()
 	run()
@@ -466,14 +467,14 @@ func BenchmarkRequestLog(b *testing.B) {
 		l := newRequestLog(io.Discard, io.Discard)
 		b.ReportAllocs()
 		for b.Loop() {
-			l.request("GET", line, 200, 3*time.Millisecond, false, false)
+			l.request(http.MethodGet, line, 200, 3*time.Millisecond, false, false)
 		}
 	})
 	b.Run("log", func(b *testing.B) {
 		l := log.New(io.Discard, "", log.LstdFlags)
 		b.ReportAllocs()
 		for b.Loop() {
-			l.Printf("%s %s %d %s", "GET", line, 200, 3*time.Millisecond)
+			l.Printf("%s %s %d %s", http.MethodGet, line, 200, 3*time.Millisecond)
 		}
 	})
 }
@@ -686,7 +687,7 @@ func TestReadAhead(t *testing.T) {
 	srv := func(par int) *Server {
 		return &Server{
 			cfg:         &config.Config{Parallelism: par},
-			sts:         map[string]storage.Storage{"default": local, "net": &networkRoot{Local: local}, "s3": s3},
+			sts:         map[string]storage.Storage{store.DefaultStorage: local, "net": &networkRoot{Local: local}, "s3": s3},
 			sharedAhead: make(chan struct{}, sharedAhead),
 		}
 	}

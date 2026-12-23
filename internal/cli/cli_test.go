@@ -70,16 +70,16 @@ func TestResolveServer(t *testing.T) {
 
 	// no URL when nothing is set, so callers can report errNoServer instead of
 	// quietly dialing localhost
-	t.Setenv("XILO_URL", "")
-	t.Setenv("XILO_TOKEN", "")
+	t.Setenv(envURL, "")
+	t.Setenv(envToken, "")
 	url, token := resolveServer("", "")
 	if url != "" || token != "" {
 		t.Fatalf("unconfigured: url=%q token=%q", url, token)
 	}
 
 	// env beats default
-	t.Setenv("XILO_URL", "http://env")
-	t.Setenv("XILO_TOKEN", "envtok")
+	t.Setenv(envURL, "http://env")
+	t.Setenv(envToken, "envtok")
 	url, token = resolveServer("", "")
 	if url != "http://env" || token != "envtok" {
 		t.Fatalf("env: url=%q token=%q", url, token)

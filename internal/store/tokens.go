@@ -16,13 +16,32 @@ import (
 // Perms carried by tokens. pull/push gate the cache protocol; the rest gate
 // the management API (attic parity: create/configure/destroy per scope,
 // admin = full instance control).
-var ValidPerms = []string{"pull", "push", "create", "configure", "destroy", "admin"}
+const (
+	PermPull      = "pull"
+	PermPush      = "push"
+	PermCreate    = "create"
+	PermConfigure = "configure"
+	PermDestroy   = "destroy"
+	PermAdmin     = "admin"
+
+	// PermManage is shorthand for ManagePerms, never stored.
+	PermManage = "manage"
+)
+
+// What a token's state is called wherever it is shown.
+const (
+	TokenActive  = "active"
+	TokenRevoked = "revoked"
+	TokenExpired = "expired"
+)
+
+var ValidPerms = []string{PermPull, PermPush, PermCreate, PermConfigure, PermDestroy, PermAdmin}
 
 // ManagePerms are the per-cache management permissions. The UI and CLI issue
 // them as one "manage" switch — three separate grants was a distinction no
 // operator ever wanted to make, and leaving them unmintable meant delegating
 // cache management required handing out instance root.
-var ManagePerms = []string{"create", "configure", "destroy"}
+var ManagePerms = []string{PermCreate, PermConfigure, PermDestroy}
 
 // ExpandPerms turns the "manage" shorthand into the three management perms it
 // stands for, dropping duplicates and anything not in ValidPerms.
@@ -81,7 +100,7 @@ func (db *DB) CreateToken(accountID int64, name string, caches, perms []string, 
 	}
 	secret = base64.RawURLEncoding.EncodeToString(raw)
 	if perms = ExpandPerms(perms); len(perms) == 0 {
-		perms = []string{"pull"}
+		perms = []string{PermPull}
 	}
 	if caches, err = scopeOne(accountID, caches, perms); err != nil {
 		return "", nil, err
@@ -176,7 +195,7 @@ func (db *DB) UpdateToken(id int64, name string, caches, perms []string, expires
 		return ErrBadTokenName
 	}
 	if perms = ExpandPerms(perms); len(perms) == 0 {
-		perms = []string{"pull"}
+		perms = []string{PermPull}
 	}
 	var accountID int64
 	if err := db.r.QueryRow(`SELECT account_id FROM tokens WHERE id=?`, id).Scan(&accountID); err != nil {
@@ -255,7 +274,7 @@ func (t *Token) allowsCache(account, cache string) bool {
 // Admin-only (management) tokens have no cache scope and store "*" — the
 // cache protocol never consults it.
 func scopeOne(accountID int64, caches, perms []string) ([]string, error) {
-	adminOnly := !slices.ContainsFunc(perms, func(p string) bool { return p != "admin" })
+	adminOnly := !slices.ContainsFunc(perms, func(p string) bool { return p != PermAdmin })
 	if adminOnly {
 		return []string{"*"}, nil
 	}
@@ -276,7 +295,7 @@ func scopeOne(accountID int64, caches, perms []string) ([]string, error) {
 // "admin" perm — the gate for instance-wide management API calls.
 func (db *DB) AuthorizeAdmin(secret string, now int64) bool {
 	t, ok := db.lookupLive(secret, now)
-	return ok && slices.Contains(t.Perms, "admin")
+	return ok && slices.Contains(t.Perms, PermAdmin)
 }
 
 // AuthorizeNS reports whether the secret grants a management perm
@@ -287,7 +306,7 @@ func (db *DB) AuthorizeNS(secret, account, cache, perm string, now int64) bool {
 	if !ok {
 		return false
 	}
-	if slices.Contains(t.Perms, "admin") {
+	if slices.Contains(t.Perms, PermAdmin) {
 		return true
 	}
 	return slices.Contains(t.Perms, perm) && t.allowsCache(account, cache)

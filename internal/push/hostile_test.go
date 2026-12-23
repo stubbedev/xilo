@@ -45,7 +45,7 @@ func TestServerResponsesAreBounded(t *testing.T) {
 	if _, err := respondingClient(t, endless(`{"publicKey":"`)).loadConfig(t.Context()); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("config: %v", err)
 	}
-	if _, err := respondingClient(t, endless(`{"missing":["`)).missing(t.Context(), "get-missing-chunks", []string{"a"}); err == nil || !strings.Contains(err.Error(), "larger than") {
+	if _, err := respondingClient(t, endless(`{"missing":["`)).missing(t.Context(), api.RouteMissingChunks, []string{"a"}); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("missing: %v", err)
 	}
 }

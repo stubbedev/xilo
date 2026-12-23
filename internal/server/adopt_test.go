@@ -25,7 +25,7 @@ func missingPaths(t *testing.T, ts *httptest.Server, cache, token string, refs [
 	body, _ := json.Marshal(api.MissingReq{Hashes: hashes, Paths: refs})
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/c/default/"+cache+"/api/get-missing-paths", bytes.NewReader(body))
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestAdoptRejects(t *testing.T) {
 			Hashes: []string{h32b},
 			Paths:  []api.PathRef{fakeRef(h32, data)},
 		})
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/c/default/dst/api/get-missing-paths", bytes.NewReader(body))
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+api.Link(api.RouteMissingPaths, "default", "dst"), bytes.NewReader(body))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -210,13 +210,13 @@ func TestAdoptRequiresPullOnSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("private source bytes")
-	privPush, _, _ := db.CreateToken(0, "privpush", []string{"default/priv"}, []string{"push"}, 0)
+	privPush, _, _ := db.CreateToken(0, "privpush", []string{"default/priv"}, []string{store.PermPush}, 0)
 	pushFake(t, ts, "priv", h32, data, privPush)
 
 	refs := []api.PathRef{fakeRef(h32, data)}
 
 	// A token that may push to mine but not pull priv: no adoption.
-	pushOnly, _, _ := db.CreateToken(0, "dstpush", []string{"default/mine"}, []string{"push"}, 0)
+	pushOnly, _, _ := db.CreateToken(0, "dstpush", []string{"default/mine"}, []string{store.PermPush}, 0)
 	if got := missingPaths(t, ts, "mine", pushOnly, refs); len(got) != 1 {
 		t.Fatalf("missing = %v, want the path NOT adopted from a cache this token can't pull", got)
 	}
@@ -225,7 +225,7 @@ func TestAdoptRequiresPullOnSource(t *testing.T) {
 	}
 
 	// An admin token can read every cache anyway, so it may adopt.
-	admin, _, _ := db.CreateToken(0, "boss", []string{"default/mine"}, []string{"push", "admin"}, 0)
+	admin, _, _ := db.CreateToken(0, "boss", []string{"default/mine"}, []string{store.PermPush, store.PermAdmin}, 0)
 	if got := missingPaths(t, ts, "mine", admin, refs); len(got) != 0 {
 		t.Fatalf("missing = %v, want adopted (admin token)", got)
 	}
@@ -253,14 +253,14 @@ func TestAdoptWithPullScopedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("shared source bytes")
-	privPush, _, _ := db.CreateToken(0, "privpush", []string{"default/priv"}, []string{"push"}, 0)
+	privPush, _, _ := db.CreateToken(0, "privpush", []string{"default/priv"}, []string{store.PermPush}, 0)
 	pushFake(t, ts, "priv", h32, data, privPush)
 
 	refs := []api.PathRef{fakeRef(h32, data)}
 	req := func(token string) *http.Request {
 		r, _ := http.NewRequest(http.MethodPost, "/", nil)
 		if token != "" {
-			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set(api.HeaderAuthorization, "Bearer "+token)
 		}
 		return r
 	}
@@ -270,7 +270,7 @@ func TestAdoptWithPullScopedToken(t *testing.T) {
 		t.Fatalf("anonymous: missing = %v, want not adopted", got)
 	}
 	// Pull-scoped on priv: adopted.
-	privPull, _, _ := db.CreateToken(0, "privpull", []string{"default/priv"}, []string{"pull"}, 0)
+	privPull, _, _ := db.CreateToken(0, "privpull", []string{"default/priv"}, []string{store.PermPull}, 0)
 	if got := s.adopt(req(privPull), dst, []string{h32}, refs); len(got) != 0 {
 		t.Fatalf("with pull on the source: missing = %v, want adopted", got)
 	}
@@ -292,7 +292,7 @@ func TestAdoptFromPublicSourceNeedsNoPullToken(t *testing.T) {
 	data := []byte("public bytes")
 	pushFake(t, ts, "pub", h32, data, "")
 
-	pushOnly, _, _ := db.CreateToken(0, "p", []string{"default/mine"}, []string{"push"}, 0)
+	pushOnly, _, _ := db.CreateToken(0, "p", []string{"default/mine"}, []string{store.PermPush}, 0)
 	if got := missingPaths(t, ts, "mine", pushOnly, []api.PathRef{fakeRef(h32, data)}); len(got) != 0 {
 		t.Fatalf("missing = %v, want adopted from the public cache", got)
 	}
@@ -314,7 +314,7 @@ func TestAdoptTouchesChunks(t *testing.T) {
 	data := []byte("stamp me")
 	chunkHash, _, _ := fakeNar(data)
 	pushFake(t, ts, "src", h32, data, "")
-	if err := db.TouchChunks("default", []string{chunkHash}, 1); err != nil {
+	if err := db.TouchChunks(store.DefaultStorage, []string{chunkHash}, 1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -339,7 +339,7 @@ func TestMissingPathsWithoutRefsStillWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(api.MissingReq{Hashes: []string{h32, h32b}})
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/c/default/c/api/get-missing-paths", bytes.NewReader(body))
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+api.Link(api.RouteMissingPaths, "default", "c"), bytes.NewReader(body))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

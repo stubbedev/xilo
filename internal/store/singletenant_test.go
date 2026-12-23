@@ -16,7 +16,7 @@ func ownerOf(t *testing.T, db *DB, slug string) int64 {
 		t.Fatalf("members of %s: %v", slug, err)
 	}
 	for _, m := range members {
-		if m.Role == "owner" {
+		if m.Role == RoleOwner {
 			return m.UserID
 		}
 	}
@@ -65,14 +65,14 @@ func TestMultiTenantAccountsStayUnowned(t *testing.T) {
 func TestClaimUnownedAccountsRepairsOnlyWhatNobodyIsIn(t *testing.T) {
 	db := openTest(t)
 	admin := superadmin(t, db)
-	alice, err := db.CreateUser("alice", "", "hash", "user")
+	alice, err := db.CreateUser("alice", "", "hash", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateCache("stubbedev", "main", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	gone, err := db.EnsureAccount("gone", "org")
+	gone, err := db.EnsureAccount("gone", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +110,11 @@ func TestClaimUnownedAccountsWithoutASuperadminClaimsNothing(t *testing.T) {
 func TestMakeOwnerIsIdempotentForTheSameOwner(t *testing.T) {
 	db := openTest(t)
 	admin := superadmin(t, db)
-	alice, err := db.CreateUser("alice", "", "hash", "user")
+	alice, err := db.CreateUser("alice", "", "hash", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	acc, err := db.EnsureAccount("acme", "org")
+	acc, err := db.EnsureAccount("acme", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}

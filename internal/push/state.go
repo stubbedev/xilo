@@ -25,10 +25,18 @@ import (
 // paths it will never push again.
 const manifestMaxAge = 30 * 24 * time.Hour
 
+// Environment variables that change how a push works on this machine.
+const (
+	EnvCacheDir     = "XILO_CACHE_DIR"
+	EnvExternalDump = "XILO_EXTERNAL_DUMP"
+)
+
+const filterDir = "filters"
+
 // StateDir is where the client caches manifests and filters. XILO_CACHE_DIR
 // overrides it (tests, CI, read-only HOME); empty disables caching entirely.
 func StateDir() string {
-	if d := os.Getenv("XILO_CACHE_DIR"); d != "" {
+	if d := os.Getenv(EnvCacheDir); d != "" {
 		return d
 	}
 	d, err := os.UserCacheDir()
@@ -163,7 +171,7 @@ func cachedFilter(key string) (body []byte, etag string, age time.Duration) {
 	if dir == "" {
 		return nil, "", 0
 	}
-	path := filepath.Join(dir, "filters", key)
+	path := filepath.Join(dir, filterDir, key)
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return nil, "", 0
@@ -181,7 +189,7 @@ func saveFilter(key, etag string, body []byte) {
 	if dir == "" {
 		return
 	}
-	dir = filepath.Join(dir, "filters")
+	dir = filepath.Join(dir, filterDir)
 	if os.MkdirAll(dir, 0o755) != nil {
 		return
 	}
@@ -198,7 +206,7 @@ func touchFilter(key string) {
 		return
 	}
 	now := time.Now()
-	os.Chtimes(filepath.Join(dir, "filters", key), now, now)
+	os.Chtimes(filepath.Join(dir, filterDir, key), now, now)
 }
 
 func parseFilter(body []byte) *bloom.Filter {

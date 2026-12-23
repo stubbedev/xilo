@@ -51,9 +51,9 @@ func (c *apiClient) do(method, path string, in, out any) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+c.token)
 	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(api.HeaderContentType, api.MediaJSON)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -98,7 +98,7 @@ func adminTarget(serverFlag, tokenFlag string) (apic *apiClient, cfg *config.Con
 	}
 	remoteURL := serverFlag
 	if remoteURL == "" {
-		remoteURL = os.Getenv("XILO_URL")
+		remoteURL = os.Getenv(envURL)
 	}
 	if remoteURL == "" {
 		remoteURL = activeProfile().URL
@@ -159,7 +159,7 @@ func redactDSN(dsn string) string {
 // what it is turns every 401 into guesswork.
 func (c *apiClient) whoami() (*api.WhoamiResp, error) {
 	var w api.WhoamiResp
-	if err := c.do(http.MethodGet, "/api/v1/whoami", nil, &w); err != nil {
+	if err := c.do(http.MethodGet, api.RouteWhoami, nil, &w); err != nil {
 		return nil, err
 	}
 	return &w, nil

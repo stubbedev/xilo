@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
 )
 
@@ -25,12 +27,12 @@ func TestAuditMiddleware(t *testing.T) {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
 	}
 
-	secret, _, err := db.CreateToken(0, "robot", nil, []string{"admin"}, 0)
+	secret, _, err := db.CreateToken(0, "robot", nil, []string{store.PermAdmin}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/caches", nil)
-	req.Header.Set("Authorization", "Bearer "+secret)
+	req := httptest.NewRequest(http.MethodPost, api.RouteCaches, nil)
+	req.Header.Set(api.HeaderAuthorization, "Bearer "+secret)
 	ok.ServeHTTP(httptest.NewRecorder(), req) // recorded, actor = token name
 
 	bootstrapAdmin(t, db)
@@ -38,19 +40,19 @@ func TestAuditMiddleware(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signedIn := httptest.NewRequest(http.MethodPost, "/admin/caches", nil)
+	signedIn := httptest.NewRequest(http.MethodPost, views.RouteCaches, nil)
 	signedIn.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
 	signedIn.Header.Set("User-Agent", strings.Repeat("a", 4*maxAuditText))
 	ok.ServeHTTP(httptest.NewRecorder(), signedIn) // recorded, actor = user
 
-	hit(ok, "POST", "/admin/caches")                 // skip: nobody signed in
-	hit(ok, "POST", "/admin/logout")                 // skip: nobody signed in
-	hit(ok, "DELETE", "/api/v1/caches/acme/web")     // recorded
-	hit(ok, "GET", "/admin/caches")                  // skip: read
-	hit(ok, "POST", "/admin/account/password/check") // skip: /check handshake
-	hit(ok, "POST", "/admin/login/passkey/begin")    // skip: /begin handshake
-	hit(ok, "PUT", "/c/default/web/api/path")        // skip: cache traffic
-	hit(forbidden, "POST", "/admin/orgs")            // skip: failed (403)
+	hit(ok, http.MethodPost, views.RouteCaches)                         // skip: nobody signed in
+	hit(ok, http.MethodPost, views.RouteLogout)                         // skip: nobody signed in
+	hit(ok, http.MethodDelete, api.Link(api.RouteCache, "acme", "web")) // recorded
+	hit(ok, http.MethodGet, views.RouteCaches)                          // skip: read
+	hit(ok, http.MethodPost, views.RoutePasswordCheck)                  // skip: /check handshake
+	hit(ok, http.MethodPost, views.RoutePasskeyLoginBegin)              // skip: /begin handshake
+	hit(ok, http.MethodPut, api.Link(api.RoutePath, "default", "web"))  // skip: cache traffic
+	hit(forbidden, http.MethodPost, views.RouteOrgs)                    // skip: failed (403)
 
 	es, _, err := db.SearchAudit("", "", "", 20, 0, "", "")
 	if err != nil {
@@ -62,10 +64,10 @@ func TestAuditMiddleware(t *testing.T) {
 	if tok := es[2]; tok.Actor != "robot" || tok.UserID != 0 {
 		t.Fatalf("token call should be attributed to the token: %+v", tok)
 	}
-	if es[0].Method != http.MethodDelete || es[0].Path != "/api/v1/caches/acme/web" {
+	if es[0].Method != http.MethodDelete || es[0].Path != api.Link(api.RouteCache, "acme", "web") {
 		t.Fatalf("newest entry wrong: %+v", es[0])
 	}
-	if es[1].Method != http.MethodPost || es[1].Path != "/admin/caches" || es[1].Status != 200 ||
+	if es[1].Method != http.MethodPost || es[1].Path != views.RouteCaches || es[1].Status != 200 ||
 		es[1].Actor != "admin" || len(es[1].UserAgent) != maxAuditText {
 		t.Fatalf("oldest entry wrong: %+v", es[1])
 	}
@@ -77,11 +79,11 @@ func TestAuditPageFilters(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, nil)
 	bootstrapAdmin(t, db)
 	c := adminClient(t, ts)
-	if err := db.Audit(store.AuditEntry{Actor: "admin", Method: "POST", Path: "/admin/caches", Status: 303, DurationMs: 3}); err != nil {
+	if err := db.Audit(store.AuditEntry{Actor: "admin", Method: "POST", Path: views.RouteCaches, Status: 303, DurationMs: 3}); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{"", "?method=POST&status=3xx&q=cach&sort=status&dir=asc", "?method=BREW&status=9xx", "?method=DELETE&page[number]=7"} {
-		resp, err := c.Get(ts.URL + "/admin/audit" + q)
+		resp, err := c.Get(ts.URL + views.RouteAudit + q)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,11 +91,11 @@ func TestAuditPageFilters(t *testing.T) {
 			t.Errorf("GET /admin/audit%s → %d", q, resp.StatusCode)
 		}
 	}
-	resp, _ := c.Get(ts.URL + "/admin/audit?method=POST")
-	if b := body(t, resp); !contains(b, "/admin/caches") {
+	resp, _ := c.Get(ts.URL + views.RouteAudit + "?method=POST")
+	if b := body(t, resp); !contains(b, views.RouteCaches) {
 		t.Error("POST filter dropped the matching entry")
 	}
-	resp, _ = c.Get(ts.URL + "/admin/audit?method=DELETE")
+	resp, _ = c.Get(ts.URL + views.RouteAudit + "?method=DELETE")
 	if b := body(t, resp); contains(b, ">/admin/caches<") {
 		t.Error("DELETE filter kept a POST entry")
 	}

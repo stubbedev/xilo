@@ -54,7 +54,7 @@ func TestDetachEnviron(t *testing.T) {
 
 func TestDetachPushSpawnsAndReturns(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
-	t.Setenv("XILO_CACHE_DIR", state)
+	t.Setenv(push.EnvCacheDir, state)
 
 	// Stand-in for the xilo binary: records argv + the two env values we care
 	// about, then exits. Proves the spawn really happens (and that we don't
@@ -104,7 +104,7 @@ func TestDetachPushSpawnsAndReturns(t *testing.T) {
 }
 
 func TestDetachPushRejectsTooManyPaths(t *testing.T) {
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(t.TempDir(), "state"))
+	t.Setenv(push.EnvCacheDir, filepath.Join(t.TempDir(), "state"))
 	paths := make([]string, detachMaxPaths+1)
 	for i := range paths {
 		paths[i] = "/nix/store/x"
@@ -117,7 +117,7 @@ func TestDetachPushRejectsTooManyPaths(t *testing.T) {
 
 func TestOpenLogTruncatesWhenHuge(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
-	t.Setenv("XILO_CACHE_DIR", state)
+	t.Setenv(push.EnvCacheDir, state)
 
 	f, path, err := push.OpenLog()
 	if err != nil {

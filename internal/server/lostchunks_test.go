@@ -11,6 +11,7 @@ import (
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/storage"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // loseBlob deletes a chunk's bytes while leaving its row behind, which is the
@@ -64,7 +65,7 @@ func TestNarIsAMissWhenChunkDataIsGone(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s served %d for a path whose bytes are gone, want 404", method, resp.StatusCode)
 		}
-		if cc := resp.Header.Get("Cache-Control"); cc != "" {
+		if cc := resp.Header.Get(api.HeaderCacheControl); cc != "" {
 			t.Fatalf("%s answered a miss with Cache-Control %q", method, cc)
 		}
 		if len(body) >= len(data) {
@@ -91,7 +92,7 @@ func TestNarIsAMissWhenChunkDataIsGone(t *testing.T) {
 		t.Fatal("re-uploaded chunk left no blob")
 	}
 	body, _ := json.Marshal(pathReq(h32, data))
-	if r := put(t, ts, "/c/default/c/api/path", body, ""); r.StatusCode != http.StatusOK {
+	if r := put(t, ts, api.Link(api.RoutePath, "default", "c"), body, ""); r.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(r.Body)
 		t.Fatalf("re-register path: %d %s", r.StatusCode, b)
 	}
@@ -140,7 +141,7 @@ func TestPutPathDropsChunksTheStoreLost(t *testing.T) {
 	loseBlob(t, s, chunkHash)
 
 	body, _ := json.Marshal(pathReq(h32, data))
-	r := put(t, ts, "/c/default/c/api/path", body, "")
+	r := put(t, ts, api.Link(api.RoutePath, "default", "c"), body, "")
 	if r.StatusCode != http.StatusConflict {
 		b, _ := io.ReadAll(r.Body)
 		t.Fatalf("put path with lost chunks: %d %s, want 409", r.StatusCode, b)
@@ -153,7 +154,7 @@ func TestPutPathDropsChunksTheStoreLost(t *testing.T) {
 	if len(resp.Missing) != 1 || resp.Missing[0] != chunkHash {
 		t.Fatalf("409 named %v, want [%s]", resp.Missing, chunkHash)
 	}
-	if db.HasChunk("default", chunkHash) {
+	if db.HasChunk(store.DefaultStorage, chunkHash) {
 		t.Fatal("chunk row kept for bytes the store cannot serve")
 	}
 	if resp, err := http.Get(ts.URL + "/c/default/c/" + h32 + ".narinfo"); err != nil {
@@ -170,7 +171,7 @@ func TestPutPathDropsChunksTheStoreLost(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		t.Fatalf("re-upload chunk: %d %s", r.StatusCode, b)
 	}
-	if r := put(t, ts, "/c/default/c/api/path", body, ""); r.StatusCode != http.StatusOK {
+	if r := put(t, ts, api.Link(api.RoutePath, "default", "c"), body, ""); r.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(r.Body)
 		t.Fatalf("re-register path: %d %s", r.StatusCode, b)
 	}

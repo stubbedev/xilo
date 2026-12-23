@@ -55,12 +55,12 @@ func fakeNix(t *testing.T, pathInfoJSON string, nars map[string][]byte) {
 exec cat "$XILO_TEST_NARDIR/$(basename "$2")"`)
 	// Isolate the client state cache (manifests, filters) per test: the real one
 	// lives in the user cache dir and would leak between tests and runs.
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(dir, "state"))
+	t.Setenv(EnvCacheDir, filepath.Join(dir, "state"))
 	// These tests hand the client store paths that exist only as canned bytes
 	// behind the fake nix-store, so they exercise the external dumper. The
 	// in-process serializer is covered against real trees (internal/nar, and
 	// TestPushRealTree* below).
-	t.Setenv("XILO_EXTERNAL_DUMP", "1")
+	t.Setenv(EnvExternalDump, "1")
 	t.Setenv("XILO_TEST_PATHINFO", filepath.Join(dir, "pathinfo.json"))
 	t.Setenv("XILO_TEST_NARDIR", narDir)
 	t.Setenv("XILO_TEST_DUMPLOG", filepath.Join(dir, "dumplog"))
@@ -186,7 +186,7 @@ func newFakeServer(t *testing.T, cfg api.ConfigResp) *fakeServer {
 
 func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	f.auths[r.Header.Get("Authorization")] = true
+	f.auths[r.Header.Get(api.HeaderAuthorization)] = true
 	f.mu.Unlock()
 
 	rest, ok := strings.CutPrefix(r.URL.Path, "/c/c/api/")
@@ -259,14 +259,14 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	case rest == "chunk-filter":
 		f.mu.Lock()
 		f.filterAsked++
-		f.filterEtags = append(f.filterEtags, r.Header.Get("If-None-Match"))
+		f.filterEtags = append(f.filterEtags, r.Header.Get(api.HeaderIfNoneMatch))
 		f.mu.Unlock()
 		if f.filter == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		w.Header().Set("ETag", f.filterETag)
-		if r.Header.Get("If-None-Match") == f.filterETag && f.filterETag != "" {
+		w.Header().Set(api.HeaderETag, f.filterETag)
+		if r.Header.Get(api.HeaderIfNoneMatch) == f.filterETag && f.filterETag != "" {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -289,7 +289,7 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Unlock()
 		if conflict {
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(api.HeaderContentType, api.MediaJSON)
 			w.WriteHeader(http.StatusConflict)
 			json.NewEncoder(w).Encode(api.MissingResp{Missing: f.conflictMissing})
 			return
@@ -657,7 +657,7 @@ func TestLoadConfigBadJSON(t *testing.T) {
 
 func TestURLBuilding(t *testing.T) {
 	c := NewClient("http://host:1234///", "mycache", "", 0)
-	if got := c.url("api", "chunk", "abc"); got != "http://host:1234/c/mycache/api/chunk/abc" {
+	if got := c.url(api.RouteChunk, "abc"); got != "http://host:1234/c/mycache/api/chunk/abc" {
 		t.Fatalf("url = %q", got)
 	}
 }

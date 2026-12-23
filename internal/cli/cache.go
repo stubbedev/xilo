@@ -135,7 +135,7 @@ func cacheCreateCmd() *cobra.Command {
 			}
 			if apic != nil {
 				var ca api.Cache
-				if err := apic.do(http.MethodPost, "/api/v1/caches",
+				if err := apic.do(http.MethodPost, api.RouteCaches,
 					api.CreateCacheReq{Account: ns, Name: name, Storage: storageName, Public: !private, Priority: priority}, &ca); err != nil {
 					return err
 				}
@@ -172,7 +172,7 @@ func cacheCreateCmd() *cobra.Command {
 func printCacheCreated(baseURL, ref, pubkey string) {
 	fmt.Printf("%s cache %s\n\n", styleOK("created"), styleAccent(push.Printable(ref)))
 	fmt.Println(styleDim("Add to nix.conf:"))
-	fmt.Printf("  substituters = %s/c/%s\n", baseURL, push.Printable(ref))
+	fmt.Printf("  substituters = %s\n", api.CacheURL(baseURL, push.Printable(ref)))
 	fmt.Printf("  trusted-public-keys = %s\n", push.Printable(pubkey))
 }
 
@@ -188,7 +188,7 @@ func cacheListCmd() *cobra.Command {
 			}
 			var rows []api.Cache
 			if apic != nil {
-				if err := apic.do(http.MethodGet, "/api/v1/caches", nil, &rows); err != nil {
+				if err := apic.do(http.MethodGet, api.RouteCaches, nil, &rows); err != nil {
 					return err
 				}
 			} else {
@@ -246,7 +246,7 @@ func cacheInfoCmd() *cobra.Command {
 			var d api.CacheDetail
 			base := cfg.BaseURL
 			if apic != nil {
-				if err := apic.do(http.MethodGet, "/api/v1/caches/"+ns+"/"+cname, nil, &d); err != nil {
+				if err := apic.do(http.MethodGet, api.Link(api.RouteCache, ns, cname), nil, &d); err != nil {
 					return err
 				}
 				base = apic.base
@@ -271,7 +271,7 @@ func cacheInfoCmd() *cobra.Command {
 			fmt.Printf("retention:   %s\n", retentionStr(d.Retention))
 			fmt.Printf("max size:    %s\n", capStr(d.MaxBytes))
 			fmt.Printf("public key:  %s\n", push.Printable(d.PubKey))
-			fmt.Printf("substituter: %s/c/%s\n", base, name)
+			fmt.Printf("substituter: %s\n", api.CacheURL(base, name))
 			fmt.Printf("paths:       %d\n", d.Paths)
 			fmt.Printf("chunks:      %d\n", d.Chunks)
 			fmt.Printf("logical:     %d bytes\n", d.LogicalBytes)
@@ -332,7 +332,7 @@ func cacheConfigureCmd() *cobra.Command {
 			}
 			var ca api.Cache
 			if apic != nil {
-				if err := apic.do(http.MethodPatch, "/api/v1/caches/"+ns+"/"+cname, req, &ca); err != nil {
+				if err := apic.do(http.MethodPatch, api.Link(api.RouteCache, ns, cname), req, &ca); err != nil {
 					return err
 				}
 			} else {
@@ -395,7 +395,7 @@ func cacheRotateCmd() *cobra.Command {
 			var name, pubkey string
 			if apic != nil {
 				var ca api.Cache
-				if err := apic.do(http.MethodPost, "/api/v1/caches/"+ns+"/"+cname+"/rotate", nil, &ca); err != nil {
+				if err := apic.do(http.MethodPost, api.Link(api.RouteCacheRotate, ns, cname), nil, &ca); err != nil {
 					return err
 				}
 				name, pubkey = ca.Account+"/"+ca.Name, ca.PubKey
@@ -436,7 +436,7 @@ func cacheDestroyCmd() *cobra.Command {
 				return err
 			}
 			if apic != nil {
-				if err := apic.do(http.MethodDelete, "/api/v1/caches/"+ns+"/"+cname, nil, nil); err != nil {
+				if err := apic.do(http.MethodDelete, api.Link(api.RouteCache, ns, cname), nil, nil); err != nil {
 					return err
 				}
 			} else {
@@ -478,7 +478,7 @@ func openStore(cfg *config.Config) (*store.DB, error) {
 	switch {
 	case cfg.Database.URL != "":
 		db, err = store.OpenPostgres(cfg.Database.URL)
-	case cfg.Durability == "full":
+	case cfg.Durability == config.DurabilityFull:
 		db, err = store.OpenDurable(cfg.DBPath())
 	default:
 		db, err = store.Open(cfg.DBPath())

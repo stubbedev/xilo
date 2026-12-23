@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -162,8 +163,8 @@ func (s *Server) statusSeries(q statusRangeQ) seriesSet {
 	now := time.Now().Unix()
 	switch {
 	case q.Custom:
-		set.fromStr = q.From.Format("2006-01-02")
-		set.toStr = q.To.AddDate(0, 0, -1).Format("2006-01-02")
+		set.fromStr = q.From.Format(time.DateOnly)
+		set.toStr = q.To.AddDate(0, 0, -1).Format(time.DateOnly)
 		set.minT, set.maxT = q.From.Unix(), q.To.Unix()
 		if set.maxT > now {
 			set.maxT = now // don't chart the not-yet part of today
@@ -253,13 +254,20 @@ func (s *Server) statusData(ctx context.Context, q statusRangeQ) views.StatusDat
 		To:      set.toStr,
 	}
 	d.Charts = []views.ChartData{
-		statusChartData("req", views.T(ctx, "status.req"), set.req, set.times, fmtReq),
-		statusChartData("lat", views.T(ctx, "status.lat"), set.lat, set.times, fmtLat),
-		statusChartData("thru", views.T(ctx, "status.thru"), set.bps, set.times, fmtBps),
-		statusChartData("stored", views.T(ctx, "status.storedchart"), set.stored, set.times, fmtB),
+		statusChartData(chartRequests, views.T(ctx, "status.req"), set.req, set.times, fmtReq),
+		statusChartData(chartLatency, views.T(ctx, "status.lat"), set.lat, set.times, fmtLat),
+		statusChartData(chartThroughput, views.T(ctx, "status.thru"), set.bps, set.times, fmtBps),
+		statusChartData(chartStored, views.T(ctx, "status.storedchart"), set.stored, set.times, fmtB),
 	}
 	return d
 }
+
+const (
+	chartRequests   = "req"
+	chartLatency    = "lat"
+	chartThroughput = "thru"
+	chartStored     = "stored"
+)
 
 // statusChartMeta pins each chart's drawn-point scale and line color. Scaling
 // byte series to MiB keeps the Y axis readable; colors must be literal (the
@@ -275,10 +283,10 @@ var statusChartMeta = map[string]struct {
 	Scale float64
 	Color string
 }{
-	"req":    {1, "#3987e5"},       // categorical slot 1, blue
-	"lat":    {1, "#d95926"},       // slot 2, orange
-	"thru":   {1 << 20, "#199e70"}, // slot 3, aqua
-	"stored": {1 << 20, "#c98500"}, // slot 4, yellow
+	chartRequests:   {1, "#3987e5"},       // categorical slot 1, blue
+	chartLatency:    {1, "#d95926"},       // slot 2, orange
+	chartThroughput: {1 << 20, "#199e70"}, // slot 3, aqua
+	chartStored:     {1 << 20, "#c98500"}, // slot 4, yellow
 }
 
 // statusChartJSON is one chart's slice of the polled JSON payload.
@@ -352,10 +360,10 @@ func (s *Server) buildStatusJSON(q statusRangeQ) statusJSON {
 		MinT:    set.minT * 1000,
 		MaxT:    set.maxT * 1000,
 		Charts: map[string]statusChartJSON{
-			"req":    chart("req", set.req, fmtReq),
-			"lat":    chart("lat", set.lat, fmtLat),
-			"thru":   chart("thru", set.bps, fmtBps),
-			"stored": chart("stored", set.stored, fmtB),
+			chartRequests:   chart(chartRequests, set.req, fmtReq),
+			chartLatency:    chart(chartLatency, set.lat, fmtLat),
+			chartThroughput: chart(chartThroughput, set.bps, fmtBps),
+			chartStored:     chart(chartStored, set.stored, fmtB),
 		},
 	}
 }
@@ -431,12 +439,12 @@ var statusPresets = map[string]int{
 // statusRange validates the window/from/to query params. A parseable from+to
 // pair wins over the preset; anything invalid falls back to the default.
 func statusRange(r *http.Request) statusRangeQ {
-	if from, err := time.ParseInLocation("2006-01-02", r.URL.Query().Get("from"), time.Local); err == nil {
-		if to, err := time.ParseInLocation("2006-01-02", r.URL.Query().Get("to"), time.Local); err == nil && !to.Before(from) {
+	if from, err := time.ParseInLocation(time.DateOnly, r.URL.Query().Get(views.FieldFrom), time.Local); err == nil {
+		if to, err := time.ParseInLocation(time.DateOnly, r.URL.Query().Get(views.FieldTo), time.Local); err == nil && !to.Before(from) {
 			return statusRangeQ{From: from, To: to.AddDate(0, 0, 1), Custom: true} // To is inclusive
 		}
 	}
-	if m, ok := statusPresets[r.URL.Query().Get("window")]; ok {
+	if m, ok := statusPresets[r.URL.Query().Get(views.FieldWindow)]; ok {
 		return statusRangeQ{WinMin: m}
 	}
 	return statusRangeQ{WinMin: 60}
@@ -484,7 +492,7 @@ func maxOf(vals []float64) float64 {
 
 // statusRate whitelists the dashboard poll interval (seconds).
 func statusRate(r *http.Request) int {
-	switch r.URL.Query().Get("rate") {
+	switch r.URL.Query().Get(views.FieldRate) {
 	case "2":
 		return 2
 	case "10":
@@ -551,6 +559,6 @@ func (s *Server) handleStatusData(w http.ResponseWriter, r *http.Request) {
 
 // wantsJSON reports whether a health/metrics request asked for the JSON shape.
 func wantsJSON(r *http.Request) bool {
-	return r.URL.Query().Get("format") == "json" ||
-		strings.Contains(r.Header.Get("Accept"), "application/json")
+	return r.URL.Query().Get(views.FieldFormat) == "json" ||
+		strings.Contains(r.Header.Get(api.HeaderAccept), "application/json")
 }

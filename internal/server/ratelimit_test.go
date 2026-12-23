@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
+	"github.com/stubbedev/xilo/internal/server/views"
 )
 
 func TestLoginLimiterBucket(t *testing.T) {
@@ -64,7 +66,7 @@ func TestLoginLimiterPrune(t *testing.T) {
 
 func TestClientIP(t *testing.T) {
 	s := &Server{cfg: &config.Config{}} // TrustedProxyHops 0 → default 1
-	r := httptest.NewRequest(http.MethodPost, "/admin/login", nil)
+	r := httptest.NewRequest(http.MethodPost, views.RouteLogin, nil)
 	r.RemoteAddr = "10.1.2.3:5555"
 	if got := s.clientIP(r); got != "10.1.2.3" {
 		t.Fatalf("clientIP = %q", got)
@@ -75,8 +77,8 @@ func TestClientIP(t *testing.T) {
 	}
 	// Direct connection from a PUBLIC peer: forwarding headers are forgeable
 	// and must be ignored — the socket peer wins.
-	r.Header.Set("X-Forwarded-For", "6.6.6.6")
-	r.Header.Set("X-Real-Ip", "7.7.7.7")
+	r.Header.Set(api.HeaderForwardedFor, "6.6.6.6")
+	r.Header.Set(api.HeaderRealIP, "7.7.7.7")
 	r.RemoteAddr = "203.0.113.9:5555"
 	if got := s.clientIP(r); got != "203.0.113.9" {
 		t.Fatalf("public peer honored forgeable header: %q", got)
@@ -84,28 +86,28 @@ func TestClientIP(t *testing.T) {
 	// Behind a proxy on a private peer: a client-forged leftmost XFF entry must
 	// be ignored. With one trusted hop the RIGHTMOST entry (what the proxy
 	// appended) is the real client — the forged 6.6.6.6 must not win.
-	r.Header.Del("X-Real-Ip")
-	r.Header.Set("X-Forwarded-For", "6.6.6.6, 198.51.100.7")
+	r.Header.Del(api.HeaderRealIP)
+	r.Header.Set(api.HeaderForwardedFor, "6.6.6.6, 198.51.100.7")
 	r.RemoteAddr = "10.0.0.9:5555"
 	if got := s.clientIP(r); got != "198.51.100.7" {
 		t.Fatalf("proxy XFF took forgeable leftmost: %q", got)
 	}
 	// Two trusted hops: index two from the right, still skipping the forgery.
 	s.cfg.TrustedProxyHops = 2
-	r.Header.Set("X-Forwarded-For", "6.6.6.6, 198.51.100.7, 10.0.0.2")
+	r.Header.Set(api.HeaderForwardedFor, "6.6.6.6, 198.51.100.7, 10.0.0.2")
 	if got := s.clientIP(r); got != "198.51.100.7" {
 		t.Fatalf("two-hop XFF = %q", got)
 	}
 	// X-Real-IP is only a fallback when no XFF is present.
 	s.cfg.TrustedProxyHops = 0
-	r.Header.Del("X-Forwarded-For")
-	r.Header.Set("X-Real-Ip", "7.7.7.7")
+	r.Header.Del(api.HeaderForwardedFor)
+	r.Header.Set(api.HeaderRealIP, "7.7.7.7")
 	if got := s.clientIP(r); got != "7.7.7.7" {
 		t.Fatalf("X-Real-IP fallback = %q", got)
 	}
 	// Proxy trust disabled: always key on the socket peer.
 	s.cfg.TrustedProxyHops = -1
-	r.Header.Set("X-Forwarded-For", "6.6.6.6")
+	r.Header.Set(api.HeaderForwardedFor, "6.6.6.6")
 	if got := s.clientIP(r); got != "10.0.0.9" {
 		t.Fatalf("hops=-1 honored header: %q", got)
 	}
@@ -114,10 +116,10 @@ func TestClientIP(t *testing.T) {
 // End-to-end: hammering /admin/login flips to 429 and stops burning bcrypt.
 func TestLoginRateLimited(t *testing.T) {
 	_, _, ts := newTestServer(t, true)
-	form := url.Values{"password": {"wrong"}}
+	form := url.Values{views.FieldPassword: {"wrong"}}
 	var last int
 	for range attemptBurst + 2 {
-		resp, err := http.Post(ts.URL+"/admin/login", "application/x-www-form-urlencoded",
+		resp, err := http.Post(ts.URL+views.RouteLogin, "application/x-www-form-urlencoded",
 			strings.NewReader(form.Encode()))
 		if err != nil {
 			t.Fatal(err)

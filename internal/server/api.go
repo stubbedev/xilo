@@ -76,7 +76,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if !c.Public {
 		tok := extractToken(r)
 		now := timeNow()
-		if !s.db.Authorize(tok, c.Account, c.Name, "pull", now) && !s.db.Authorize(tok, c.Account, c.Name, "push", now) {
+		if !s.db.Authorize(tok, c.Account, c.Name, store.PermPull, now) && !s.db.Authorize(tok, c.Account, c.Name, store.PermPush, now) {
 			unauthorized(w)
 			s.metrics.authFailures.Add(1)
 			return
@@ -193,7 +193,7 @@ func (s *Server) adopt(r *http.Request, c *store.Cache, missing []string, refs [
 			want[cd.StoreHash] != narinfo.FingerprintDigest(cd.Path.StorePath, cd.Path.NarHash, cd.Path.NarSize, cd.Path.Refs) {
 			continue
 		}
-		if !cd.Public && !isAdmin && !s.db.Authorize(tok, cd.Account, cd.Cache, "pull", now) {
+		if !cd.Public && !isAdmin && !s.db.Authorize(tok, cd.Account, cd.Cache, store.PermPull, now) {
 			continue
 		}
 		// Stamp before checking, like put-path: a chunk the sweeper takes in
@@ -279,9 +279,9 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePush(w, r, c) {
 		return
 	}
-	want := r.PathValue("hash")
-	enc := r.Header.Get("Content-Encoding")
-	if enc != "" && enc != "zstd" {
+	want := r.PathValue(api.ParamHash)
+	enc := r.Header.Get(api.HeaderContentEncoding)
+	if enc != "" && enc != api.EncodingZstd {
 		http.Error(w, "unsupported Content-Encoding: "+enc, http.StatusBadRequest)
 		return
 	}
@@ -660,7 +660,7 @@ func (s *Server) verifyReassembly(r *http.Request, storageName string, chunkHash
 	if total != narSize {
 		return fmt.Errorf("nar size mismatch: got %d want %d", total, narSize)
 	}
-	got := "sha256:" + narinfo.Base32Encode(h.Sum(nil))
+	got := narinfo.HashPrefix + narinfo.Base32Encode(h.Sum(nil))
 	if got != narHash {
 		return errors.New("nar hash mismatch")
 	}
@@ -678,14 +678,14 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(api.HeaderContentType, api.MediaJSON)
 	json.NewEncoder(w).Encode(v)
 }
 
 // writeJSONStatus is writeJSON with an explicit status; the header has to be
 // set before WriteHeader or it's dropped.
 func writeJSONStatus(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(api.HeaderContentType, api.MediaJSON)
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
 }

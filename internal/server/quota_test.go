@@ -45,12 +45,12 @@ func TestStorageQuotaReadOnly(t *testing.T) {
 		StorePath: "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-more",
 		NarHash:   narHash, NarSize: narSize, Chunks: []string{ch},
 	})
-	if r := put(t, ts, "/c/default/q/api/path", body, ""); r.StatusCode != http.StatusForbidden {
+	if r := put(t, ts, api.Link(api.RoutePath, "default", "q"), body, ""); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("over-quota put-path → %d want 403", r.StatusCode)
 	}
 
 	// Pull still works.
-	resp, _ := http.Get(ts.URL + "/c/default/q/nar/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nar")
+	resp, _ := http.Get(ts.URL + api.Link(api.RouteNar, "default", "q", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nar"))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("over-quota pull → %d want 200", resp.StatusCode)
 	}
@@ -97,7 +97,7 @@ func TestEgressRollup(t *testing.T) {
 	data := []byte("bytes that leave the building")
 	pushFake(t, ts, "e", "dddddddddddddddddddddddddddddddd", data, "")
 
-	resp, _ := http.Get(ts.URL + "/c/default/e/nar/dddddddddddddddddddddddddddddddd.nar")
+	resp, _ := http.Get(ts.URL + api.Link(api.RouteNar, "default", "e", "dddddddddddddddddddddddddddddddd.nar"))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("pull → %d", resp.StatusCode)
 	}

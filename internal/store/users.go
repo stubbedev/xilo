@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-// User is a dashboard account. Role "owner" manages everything and is held
-// only by the bootstrap account — it is never granted, demoted, or deleted;
-// "user" can
-// sign in and manage their own account (namespace membership scopes what they
-// see — added with namespaces).
 // RoleSuperadmin administers the instance itself — policy, plans, storage,
 // every organization and every user. It is not a tenant: it owns no account
 // and holds no caches, because running the service and buying it are different
@@ -25,6 +20,12 @@ const RoleSuperadmin = "superadmin"
 // admin / user) for authority *inside* an organization — a user with no
 // instance role at all is the owner of their own workspace.
 const RoleUser = "user"
+
+// Roles inside an organization, beside RoleUser.
+const (
+	RoleOwner = "owner" // the creator, fixed
+	RoleAdmin = "admin"
+)
 
 type User struct {
 	ID          int64
@@ -67,7 +68,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 // stored row, so what callers render and mail is the record validation
 // accepted — never the raw form echo.
 func (db *DB) CreateUser(name, email, passHash, role string) (*User, error) {
-	return db.createUser(name, email, passHash, role, "active")
+	return db.createUser(name, email, passHash, role, StatusActive)
 }
 
 // Signup is a self-registration: the user, their own account on the chosen plan
@@ -82,7 +83,7 @@ type Signup struct {
 // SignUp stores a registration whole or not at all, so nobody ends up outside
 // the plan they signed up for.
 func (db *DB) SignUp(in Signup) (*User, error) {
-	u := &User{Name: in.Name, Email: in.Email, PassHash: in.PassHash, Role: "user", Status: in.Status, Created: time.Now().Unix()}
+	u := &User{Name: in.Name, Email: in.Email, PassHash: in.PassHash, Role: RoleUser, Status: in.Status, Created: time.Now().Unix()}
 	err := db.write(func(tx *sql.Tx) error {
 		workspace, err := insertUser(tx, u)
 		if err != nil {
@@ -94,7 +95,7 @@ func (db *DB) SignUp(in Signup) (*User, error) {
 		if in.Org == "" {
 			return nil
 		}
-		return createOrg(tx, &Account{Slug: in.Org, Kind: "org", Created: u.Created}, u.ID, in.PlanID)
+		return createOrg(tx, &Account{Slug: in.Org, Kind: KindOrg, Created: u.Created}, u.ID, in.PlanID)
 	})
 	if err != nil {
 		return nil, err
@@ -149,7 +150,7 @@ func insertUser(tx *sql.Tx, u *User) (workspace int64, err error) {
 // GetUser resolves a live user; a soft-deleted one reads as ErrNotFound. The
 // activity entries keep the actor's name at write time, so it needs no lookup here.
 func (db *DB) GetUser(id int64) (*User, error) {
-	u, err := scanUser(db.r.QueryRow(`SELECT `+userCols+` FROM users WHERE id=? AND status<>'deleted'`, id))
+	u, err := scanUser(db.r.QueryRow(`SELECT `+userCols+` FROM users WHERE id=? AND status<>`+sqlDeleted, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -159,7 +160,7 @@ func (db *DB) GetUser(id int64) (*User, error) {
 // GetUserByName resolves a live (not soft-deleted) user by username. Used only
 // by the sign-in path, which must never match a deleted account.
 func (db *DB) GetUserByName(name string) (*User, error) {
-	u, err := scanUser(db.r.QueryRow(`SELECT `+userCols+` FROM users WHERE username=? AND status<>'deleted'`, name))
+	u, err := scanUser(db.r.QueryRow(`SELECT `+userCols+` FROM users WHERE username=? AND status<>`+sqlDeleted, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -170,7 +171,7 @@ func (db *DB) GetUserByName(name string) (*User, error) {
 // contains an @.
 func (db *DB) GetUserByLogin(login string) (*User, error) {
 	if strings.Contains(login, "@") {
-		u, err := scanUser(db.r.QueryRow(`SELECT `+userCols+` FROM users WHERE email=? AND status<>'deleted'`, login))
+		u, err := scanUser(db.r.QueryRow(`SELECT `+userCols+` FROM users WHERE email=? AND status<>`+sqlDeleted, login))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -180,7 +181,7 @@ func (db *DB) GetUserByLogin(login string) (*User, error) {
 }
 
 func (db *DB) ListUsers() ([]User, error) {
-	rows, err := db.r.Query(`SELECT ` + userCols + ` FROM users WHERE status<>'deleted' ORDER BY username`)
+	rows, err := db.r.Query(`SELECT ` + userCols + ` FROM users WHERE status<>` + sqlDeleted + ` ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -318,10 +319,10 @@ func (db *DB) DeleteUser(id int64) error {
 			(SELECT id FROM accounts WHERE slug=?)`, name); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE accounts SET status='deleted' WHERE slug=?`, name); err != nil {
+		if _, err := tx.Exec(`UPDATE accounts SET status=`+sqlDeleted+` WHERE slug=?`, name); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE users SET status='deleted', email=NULL WHERE id=?`, id)
+		_, err := tx.Exec(`UPDATE users SET status=`+sqlDeleted+`, email=NULL WHERE id=?`, id)
 		return err
 	})
 }

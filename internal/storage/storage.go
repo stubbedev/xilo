@@ -50,23 +50,25 @@ type SpaceReporter interface {
 	Space() (Space, error)
 }
 
+const chunkPrefix = "chunk/"
+
 // ChunkKey is the storage key for a chunk given its sha256 hex hash. Sharded by
 // the first two hex chars so no single directory/prefix holds every chunk.
 func ChunkKey(hash string) string {
 	if len(hash) < 2 {
-		return "chunk/" + hash
+		return chunkPrefix + hash
 	}
-	return "chunk/" + hash[:2] + "/" + hash
+	return chunkPrefix + hash[:2] + "/" + hash
 }
 
 // New builds the Storage backend selected by cfg.Storage.Backend.
 func New(cfg config.Storage) (Storage, error) {
 	switch cfg.Backend {
-	case "", "local":
+	case "", config.BackendLocal:
 		return NewLocal(cfg.Local.Root)
-	case "s3":
+	case config.BackendS3:
 		return NewS3(cfg.S3)
 	default:
-		return nil, fmt.Errorf("unknown storage backend %q (want local|s3)", cfg.Backend)
+		return nil, fmt.Errorf("unknown storage backend %q (want %s|%s)", cfg.Backend, config.BackendLocal, config.BackendS3)
 	}
 }

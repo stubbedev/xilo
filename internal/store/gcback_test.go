@@ -7,10 +7,10 @@ import "testing"
 // Content-Length, and a stale number truncates or overruns every NAR download.
 func TestPutChunkReuploadTakesTheNewSizes(t *testing.T) {
 	db := openTest(t)
-	if err := db.PutChunk("default", "h", 100, 40, "chunk/h", 100); err != nil {
+	if err := db.PutChunk(DefaultStorage, "h", 100, 40, "chunk/h", 100); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PutChunk("default", "h", 100, 55, "chunk/h", 200); err != nil {
+	if err := db.PutChunk(DefaultStorage, "h", 100, 55, "chunk/h", 200); err != nil {
 		t.Fatal(err)
 	}
 	all, err := db.AllChunks("default")
@@ -30,7 +30,7 @@ func TestPutChunkReuploadTakesTheNewSizes(t *testing.T) {
 // backend count.
 func TestChunkRowsBack(t *testing.T) {
 	db := openTest(t)
-	if err := db.PutChunk("default", "a", 1, 1, "chunk/a", 1); err != nil {
+	if err := db.PutChunk(DefaultStorage, "a", 1, 1, "chunk/a", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PutChunk("other", "b", 1, 1, "chunk/b", 1); err != nil {

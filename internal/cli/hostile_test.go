@@ -42,11 +42,11 @@ func TestServerTextCannotReachTheTerminalRaw(t *testing.T) {
 	cache := api.Cache{Account: "acme" + escape, Name: "web" + escape, Storage: "s" + escape, PubKey: "k" + escape}
 	token := api.Token{ID: 1, Name: "ci" + escape, Account: "acme" + escape, Caches: []string{"web" + escape}, Perms: []string{"pull" + escape}}
 	srv := jsonServer(t, map[string]any{
-		"/api/v1/caches":                 []api.Cache{cache},
-		"/api/v1/caches/acme/web":        api.CacheDetail{Cache: cache},
-		"/api/v1/caches/acme/web/rotate": cache,
-		"/api/v1/tokens":                 []api.Token{token},
-		"/api/v1/whoami":                 api.WhoamiResp{Token: "ci" + escape, Cache: "web" + escape, Perms: []string{"pull" + escape}},
+		api.RouteCaches:                               []api.Cache{cache},
+		api.Link(api.RouteCache, "acme", "web"):       api.CacheDetail{Cache: cache},
+		api.Link(api.RouteCacheRotate, "acme", "web"): cache,
+		api.RouteTokens:                               []api.Token{token},
+		api.RouteWhoami:                               api.WhoamiResp{Token: "ci" + escape, Cache: "web" + escape, Perms: []string{"pull" + escape}},
 	})
 	remote := []string{"--server", srv.URL, "--token", "t"}
 	for _, args := range [][]string{
@@ -70,7 +70,7 @@ func TestServerTextCannotReachTheTerminalRaw(t *testing.T) {
 
 func TestMalformedAccountIsRefused(t *testing.T) {
 	isolateEnv(t)
-	srv := jsonServer(t, map[string]any{"/api/v1/whoami": api.WhoamiResp{Account: "x https://evil.example/c/a?trusted=1"}})
+	srv := jsonServer(t, map[string]any{api.RouteWhoami: api.WhoamiResp{Account: "x https://evil.example/c/a?trusted=1"}})
 	if _, err := runRoot(t, "use", "main", "--url", srv.URL, "--token", "t"); err == nil || !strings.Contains(err.Error(), "malformed account") {
 		t.Fatalf("err = %v", err)
 	}
@@ -81,7 +81,7 @@ func TestMalformedAccountIsRefused(t *testing.T) {
 
 func TestMalformedKeyIsRefused(t *testing.T) {
 	isolateEnv(t)
-	srv := jsonServer(t, map[string]any{"/c/acme/web/api/config": api.ConfigResp{Public: true, PublicKey: "k:AAAA\nsubstituters = https://evil.example"}})
+	srv := jsonServer(t, map[string]any{api.Link(api.RoutePushConfig, "acme", "web"): api.ConfigResp{Public: true, PublicKey: "k:AAAA\nsubstituters = https://evil.example"}})
 	if _, err := runRoot(t, "use", "acme/web", "--url", srv.URL); err == nil || !strings.Contains(err.Error(), "malformed public key") {
 		t.Fatalf("err = %v", err)
 	}
@@ -94,7 +94,7 @@ func TestOversizedResponsesAreRefused(t *testing.T) {
 	isolateEnv(t)
 	huge := strings.Repeat("a", 2<<20)
 	srv := jsonServer(t, map[string]any{
-		"/c/acme/web/api/config": api.ConfigResp{PublicKey: huge},
+		api.Link(api.RoutePushConfig, "acme", "web"): api.ConfigResp{PublicKey: huge},
 	})
 	if _, err := runRoot(t, "use", "acme/web", "--url", srv.URL); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("err = %v", err)
@@ -180,7 +180,7 @@ func TestSavingTheClientConfigTightensAnOldFile(t *testing.T) {
 func TestAdminCommandsUseTheSavedServer(t *testing.T) {
 	isolateEnv(t)
 	t.Chdir(t.TempDir())
-	srv := jsonServer(t, map[string]any{"/api/v1/caches": []api.Cache{{Account: "acme", Name: "from-the-server"}}})
+	srv := jsonServer(t, map[string]any{api.RouteCaches: []api.Cache{{Account: "acme", Name: "from-the-server"}}})
 	if err := saveClientConfig(clientConfig{Default: "d", Servers: map[string]serverProfile{"d": {URL: srv.URL, Token: "t"}}}); err != nil {
 		t.Fatal(err)
 	}

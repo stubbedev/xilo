@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"path"
 
-	"github.com/templui/templui/utils"
-
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/server/views"
+	"github.com/templui/templui/utils"
 )
 
 //go:embed static
@@ -36,10 +36,10 @@ func (s *Server) registerStatic(mux *http.ServeMux) {
 		mux.HandleFunc("GET /static/"+name, func(w http.ResponseWriter, r *http.Request) {
 			// Revalidate every time via ETag: dev sees edits immediately, prod
 			// still avoids re-transfer via cheap 304s.
-			w.Header().Set("Content-Type", ct)
-			w.Header().Set("ETag", etag)
-			w.Header().Set("Cache-Control", "no-cache")
-			if r.Header.Get("If-None-Match") == etag {
+			w.Header().Set(api.HeaderContentType, ct)
+			w.Header().Set(api.HeaderETag, etag)
+			w.Header().Set(api.HeaderCacheControl, "no-cache")
+			if r.Header.Get(api.HeaderIfNoneMatch) == etag {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}

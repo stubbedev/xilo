@@ -41,7 +41,7 @@ func world(t *testing.T) (db *store.DB, st storage.Storage, victim string) {
 		if err := st.Put(context.Background(), key, bytes.NewReader(enc.EncodeAll(data, nil))); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.PutChunk("default", hash, int64(len(data)), 0, key, 100); err != nil {
+		if err := db.PutChunk(store.DefaultStorage, hash, int64(len(data)), 0, key, 100); err != nil {
 			t.Fatal(err)
 		}
 		c, err := db.GetCache(context.Background(), "default", "c")
@@ -65,7 +65,7 @@ func world(t *testing.T) (db *store.DB, st storage.Storage, victim string) {
 
 func run(t *testing.T, db *store.DB, st storage.Storage, sw Sweep) Result {
 	t.Helper()
-	res, err := Run(context.Background(), db, map[string]storage.Storage{"default": st}, sw)
+	res, err := Run(context.Background(), db, map[string]storage.Storage{store.DefaultStorage: st}, sw)
 	if err != nil {
 		t.Fatalf("fsck: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestRunRepairsConfirmedFaults(t *testing.T) {
 	if !res.Repaired || len(res.Bad) != 1 || len(res.Broken) != 1 {
 		t.Fatalf("repair pass: %+v", res)
 	}
-	if db.HasChunk("default", victim) {
+	if db.HasChunk(store.DefaultStorage, victim) {
 		t.Fatal("bad chunk row survived repair")
 	}
 	c, err := db.GetCache(context.Background(), "default", "c")
@@ -160,14 +160,14 @@ func (failingStorage) Has(context.Context, string) (bool, error) { return false,
 // downtime cannot be allowed to condemn the chunk table.
 func TestRunAbortsOnAStorageError(t *testing.T) {
 	db, st, victim := world(t)
-	res, err := Run(context.Background(), db, map[string]storage.Storage{"default": failingStorage{st}}, Sweep{Repair: true})
+	res, err := Run(context.Background(), db, map[string]storage.Storage{store.DefaultStorage: failingStorage{st}}, Sweep{Repair: true})
 	if !errors.Is(err, errStorageDown) {
 		t.Fatalf("err = %v, want the storage error", err)
 	}
 	if res.Repaired {
 		t.Fatal("a pass aborted by a storage error repaired anyway")
 	}
-	if !db.HasChunk("default", victim) {
+	if !db.HasChunk(store.DefaultStorage, victim) {
 		t.Fatal("rows were dropped despite the abort")
 	}
 }
@@ -176,7 +176,7 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 	db, st, _ := world(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Run(ctx, db, map[string]storage.Storage{"default": st}, Sweep{Batch: 1}); !errors.Is(err, context.Canceled) {
+	if _, err := Run(ctx, db, map[string]storage.Storage{store.DefaultStorage: st}, Sweep{Batch: 1}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

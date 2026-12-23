@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 	"unicode"
@@ -18,16 +19,8 @@ import (
 	"github.com/stubbedev/xilo/internal/chunk"
 )
 
-func (c *Client) url(parts ...string) string {
-	var b strings.Builder
-	b.WriteString(c.base)
-	b.WriteString("/c/")
-	b.WriteString(c.cache)
-	for _, p := range parts {
-		b.WriteByte('/')
-		b.WriteString(p)
-	}
-	return b.String()
+func (c *Client) url(route string, values ...string) string {
+	return api.CacheLink(c.base, c.cache, route, values...)
 }
 
 // retryBackoff is the wait before the first retry, doubled for each one
@@ -45,7 +38,7 @@ const maxRetries = 3
 // error would otherwise abort a closure of thousands of paths.
 func (c *Client) do(req *http.Request) (*http.Response, error) {
 	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+c.token)
 	}
 	for attempt := 0; ; attempt++ {
 		resp, err := c.http.Do(req)
@@ -108,7 +101,7 @@ const (
 // client fields (parallelism, NAR threshold, upstream keys). Returns the
 // chunking params to use.
 func (c *Client) loadConfig(ctx context.Context) (chunk.Params, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("api", "config"), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url(api.RoutePushConfig), nil)
 	if err != nil {
 		return chunk.Params{}, err
 	}
@@ -140,8 +133,8 @@ func (c *Client) loadConfig(ctx context.Context) (chunk.Params, error) {
 
 // missing posts hashes to an api/get-missing-* endpoint and returns the subset
 // the server lacks.
-func (c *Client) missing(ctx context.Context, endpoint string, hashes []string) ([]string, error) {
-	return c.missingReq(ctx, endpoint, api.MissingReq{Hashes: hashes})
+func (c *Client) missing(ctx context.Context, route string, hashes []string) ([]string, error) {
+	return c.missingReq(ctx, route, api.MissingReq{Hashes: hashes})
 }
 
 // missingPaths asks which store paths the cache lacks, sending each path's
@@ -152,16 +145,17 @@ func (c *Client) missingPaths(ctx context.Context, refs []api.PathRef) ([]string
 	for i, ref := range refs {
 		hashes[i] = ref.Hash
 	}
-	return c.missingReq(ctx, "get-missing-paths", api.MissingReq{Hashes: hashes, Paths: refs})
+	return c.missingReq(ctx, api.RouteMissingPaths, api.MissingReq{Hashes: hashes, Paths: refs})
 }
 
-func (c *Client) missingReq(ctx context.Context, endpoint string, mreq api.MissingReq) ([]string, error) {
+func (c *Client) missingReq(ctx context.Context, route string, mreq api.MissingReq) ([]string, error) {
+	endpoint := path.Base(route)
 	body, _ := json.Marshal(mreq)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url("api", endpoint), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url(route), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderContentType, api.MediaJSON)
 	resp, err := c.do(req)
 	if err != nil {
 		return nil, err
@@ -205,15 +199,15 @@ func (c *Client) putChunk(ctx context.Context, ch chunk.Chunk) error {
 	encoding := ""
 	if c.acceptZstd {
 		body = chunk.Compress(c.enc, ch.Data)
-		encoding = "zstd"
+		encoding = api.EncodingZstd
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url("api", "chunk", ch.Hash), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url(api.RouteChunk, ch.Hash), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set(api.HeaderContentType, api.MediaBytes)
 	if encoding != "" {
-		req.Header.Set("Content-Encoding", encoding)
+		req.Header.Set(api.HeaderContentEncoding, encoding)
 	}
 	resp, err := c.do(req)
 	if err != nil {
@@ -228,11 +222,11 @@ func (c *Client) putChunk(ctx context.Context, ch chunk.Chunk) error {
 
 func (c *Client) putPath(ctx context.Context, p api.PathReq) error {
 	body, _ := json.Marshal(p)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url("api", "path"), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url(api.RoutePath), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.HeaderContentType, api.MediaJSON)
 	resp, err := c.do(req)
 	if err != nil {
 		return err
@@ -294,12 +288,12 @@ func (c *Client) loadFilter(ctx context.Context) {
 		c.filter = parseFilter(body)
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("api", "chunk-filter"), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url(api.RouteChunkFilter), nil)
 	if err != nil {
 		return
 	}
 	if etag != "" && body != nil {
-		req.Header.Set("If-None-Match", etag)
+		req.Header.Set(api.HeaderIfNoneMatch, etag)
 	}
 	resp, err := c.do(req)
 	if err != nil {
@@ -317,7 +311,7 @@ func (c *Client) loadFilter(ctx context.Context) {
 			return
 		}
 		if f := parseFilter(fresh); f != nil {
-			saveFilter(key, resp.Header.Get("ETag"), fresh)
+			saveFilter(key, resp.Header.Get(api.HeaderETag), fresh)
 			c.filter = f
 		}
 	default:

@@ -17,24 +17,24 @@ import (
 // requires a token carrying the "admin" perm — the remote twin of the local
 // `xilo cache`/`xilo token` commands and the dashboard.
 func (s *Server) registerAdminAPI(mux router) {
-	mux.HandleFunc("GET /api/v1/caches", s.apiAdmin(s.apiListCaches))
-	mux.HandleFunc("POST /api/v1/caches", s.apiLive("create", s.apiCreateCache))
-	mux.HandleFunc("GET /api/v1/caches/{account}/{name}", s.apiNS("configure", s.apiGetCache))
-	mux.HandleFunc("PATCH /api/v1/caches/{account}/{name}", s.apiNS("configure", s.apiConfigureCache))
-	mux.HandleFunc("POST /api/v1/caches/{account}/{name}/rotate", s.apiNS("configure", s.apiRotateKey))
-	mux.HandleFunc("DELETE /api/v1/caches/{account}/{name}", s.apiNS("destroy", s.apiDeleteCache))
-	mux.HandleFunc("GET /api/v1/accounts", s.apiAdmin(s.apiListAccounts))
-	mux.HandleFunc("POST /api/v1/accounts", s.apiAdmin(s.apiCreateAccount))
-	mux.HandleFunc("DELETE /api/v1/accounts/{account}", s.apiAdmin(s.apiDeleteAccount))
+	mux.HandleFunc(onGet+api.RouteCaches, s.apiAdmin(s.apiListCaches))
+	mux.HandleFunc(onPost+api.RouteCaches, s.apiLive(store.PermCreate, s.apiCreateCache))
+	mux.HandleFunc(onGet+api.RouteCache, s.apiNS(store.PermConfigure, s.apiGetCache))
+	mux.HandleFunc(onPatch+api.RouteCache, s.apiNS(store.PermConfigure, s.apiConfigureCache))
+	mux.HandleFunc(onPost+api.RouteCacheRotate, s.apiNS(store.PermConfigure, s.apiRotateKey))
+	mux.HandleFunc(onDelete+api.RouteCache, s.apiNS(store.PermDestroy, s.apiDeleteCache))
+	mux.HandleFunc(onGet+api.RouteAccounts, s.apiAdmin(s.apiListAccounts))
+	mux.HandleFunc(onPost+api.RouteAccounts, s.apiAdmin(s.apiCreateAccount))
+	mux.HandleFunc(onDelete+api.RouteAccount, s.apiAdmin(s.apiDeleteAccount))
 	// "namespace" was this layer's old name; the routes stay so existing
 	// clients and the k6 conformance suite keep working.
-	mux.HandleFunc("GET /api/v1/namespaces", s.apiAdmin(s.apiListAccounts))
-	mux.HandleFunc("POST /api/v1/namespaces", s.apiAdmin(s.apiCreateAccount))
-	mux.HandleFunc("GET /api/v1/whoami", s.apiWhoami)
-	mux.HandleFunc("GET /api/v1/tokens", s.apiAdmin(s.apiListTokens))
-	mux.HandleFunc("POST /api/v1/tokens", s.apiAdmin(s.apiCreateToken))
-	mux.HandleFunc("POST /api/v1/tokens/{id}/revoke", s.apiAdmin(s.apiRevokeToken))
-	mux.HandleFunc("POST /api/v1/gc", s.apiAdmin(s.apiGC))
+	mux.HandleFunc(onGet+api.RouteNamespaces, s.apiAdmin(s.apiListAccounts))
+	mux.HandleFunc(onPost+api.RouteNamespaces, s.apiAdmin(s.apiCreateAccount))
+	mux.HandleFunc(onGet+api.RouteWhoami, s.apiWhoami)
+	mux.HandleFunc(onGet+api.RouteTokens, s.apiAdmin(s.apiListTokens))
+	mux.HandleFunc(onPost+api.RouteTokens, s.apiAdmin(s.apiCreateToken))
+	mux.HandleFunc(onPost+api.RouteTokenRevoke, s.apiAdmin(s.apiRevokeToken))
+	mux.HandleFunc(onPost+api.RouteGC, s.apiAdmin(s.apiGC))
 }
 
 // maxManageBody bounds a management request, whose body is a few settings.
@@ -69,14 +69,14 @@ func (s *Server) apiGate(allowed func(*http.Request) bool, needed string, h http
 func (s *Server) apiAdmin(h http.HandlerFunc) http.HandlerFunc {
 	return s.apiGate(func(r *http.Request) bool {
 		return s.db.AuthorizeAdmin(extractToken(r), time.Now().Unix())
-	}, "admin", h)
+	}, store.PermAdmin, h)
 }
 
 // apiNS gates a per-cache handler behind the given management perm scoped to
 // the {account}/{name} path (admin tokens always pass).
 func (s *Server) apiNS(perm string, h http.HandlerFunc) http.HandlerFunc {
 	return s.apiGate(func(r *http.Request) bool {
-		return s.db.AuthorizeNS(extractToken(r), r.PathValue("account"), r.PathValue("name"), perm, time.Now().Unix())
+		return s.db.AuthorizeNS(extractToken(r), r.PathValue(api.ParamAccount), r.PathValue(api.ParamName), perm, time.Now().Unix())
 	}, perm, h)
 }
 
@@ -96,7 +96,7 @@ func apiError(w http.ResponseWriter, code int, msg string) {
 
 // jsonStatus is jsonOut with an explicit status code (headers must precede it).
 func jsonStatus(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(api.HeaderContentType, api.MediaJSON)
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
 }
@@ -118,7 +118,7 @@ func apiToken(t store.Token) api.Token {
 
 // apiCacheByName resolves {account}/{name}, writing a JSON 404 when unknown.
 func (s *Server) apiCacheByName(w http.ResponseWriter, r *http.Request) (*store.Cache, bool) {
-	c, err := s.db.GetCache(r.Context(), r.PathValue("account"), r.PathValue("name"))
+	c, err := s.db.GetCache(r.Context(), r.PathValue(api.ParamAccount), r.PathValue(api.ParamName))
 	if errors.Is(err, store.ErrNotFound) {
 		apiError(w, http.StatusNotFound, "no such cache")
 		return nil, false
@@ -166,7 +166,7 @@ func (s *Server) apiCreateCache(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// create tokens work within their scope; admin tokens anywhere.
-	if !s.db.AuthorizeNS(extractToken(r), req.Account, req.Name, "create", time.Now().Unix()) {
+	if !s.db.AuthorizeNS(extractToken(r), req.Account, req.Name, store.PermCreate, time.Now().Unix()) {
 		s.metrics.authFailures.Add(1)
 		apiError(w, http.StatusUnauthorized, "create token required")
 		return
@@ -224,7 +224,7 @@ func (s *Server) apiWhoami(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := api.WhoamiResp{
 		Token: t.Name, Account: t.Account, Caches: t.Caches, Perms: t.Perms,
-		Expires: t.Expires, Admin: slices.Contains(t.Perms, "admin"),
+		Expires: t.Expires, Admin: slices.Contains(t.Perms, store.PermAdmin),
 	}
 	// Resolve the stored scope to the "account/cache" shape every other
 	// surface uses; admin-only tokens ("*") carry no cache and stay empty.
@@ -247,7 +247,7 @@ func (s *Server) apiCreateAccount(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "invalid account name")
 		return
 	}
-	ns, err := s.db.EnsureAccount(req.Name, "org")
+	ns, err := s.db.EnsureAccount(req.Name, store.KindOrg)
 	if errors.Is(err, store.ErrSlugReserved) {
 		apiError(w, http.StatusConflict, "account name is reserved")
 		return
@@ -260,7 +260,7 @@ func (s *Server) apiCreateAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	ns, err := s.db.GetAccount(r.PathValue("account"))
+	ns, err := s.db.GetAccount(r.PathValue(api.ParamAccount))
 	if errors.Is(err, store.ErrNotFound) {
 		apiError(w, http.StatusNotFound, "no such account")
 		return
@@ -397,7 +397,7 @@ func (s *Server) apiCreateToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiRevokeToken(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := strconv.ParseInt(r.PathValue(api.ParamID), 10, 64)
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "id must be a number")
 		return

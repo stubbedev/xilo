@@ -1,8 +1,5 @@
 package cli
 
-// Command-level tests: run the real cobra tree against a temp-dir config/DB,
-// capturing stdout (commands print with fmt.Printf).
-
 import (
 	"context"
 	"encoding/json"
@@ -17,9 +14,13 @@ import (
 	"time"
 
 	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/config"
 	"github.com/stubbedev/xilo/internal/storage"
 	"github.com/stubbedev/xilo/internal/store"
 )
+
+// Command-level tests: run the real cobra tree against a temp-dir config/DB,
+// capturing stdout (commands print with fmt.Printf).
 
 // isolateEnv points HOME/XDG at temp dirs and clears xilo env vars so tests
 // never touch the real ~ or a real server config.
@@ -29,7 +30,7 @@ func isolateEnv(t *testing.T) string {
 	configPath = ""
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	for _, v := range []string{"XILO_CONFIG", "XILO_URL", "XILO_TOKEN", "XILO_DATA_DIR", "XILO_LISTEN", "XILO_BASE_URL", "XILO_ADMIN_PASSWORD"} {
+	for _, v := range []string{envConfig, envURL, envToken, config.EnvDataDir, config.EnvListen, config.EnvBaseURL, config.EnvAdminPassword} {
 		t.Setenv(v, "")
 		os.Unsetenv(v)
 	}
@@ -233,7 +234,7 @@ func TestLocalGCEnforcesTheCacheCapAndCacheInfoShowsIt(t *testing.T) {
 	for i := range 4 {
 		h := fmt.Sprintf("chunk%d", i)
 		sh := fmt.Sprintf("%032d", i)
-		if err := db.PutChunk("default", h, 100, 100, storage.ChunkKey(h), 1); err != nil {
+		if err := db.PutChunk(store.DefaultStorage, h, 100, 100, storage.ChunkKey(h), 1); err != nil {
 			t.Fatal(err)
 		}
 		p := &store.Path{StorePath: "/nix/store/" + sh + "-p", NarHash: "sha256:h", NarSize: 100, Chunks: []string{h}}
@@ -302,7 +303,7 @@ func TestLoginSavesClientConfig(t *testing.T) {
 
 func TestLoginTokenFromEnv(t *testing.T) {
 	isolateEnv(t)
-	t.Setenv("XILO_TOKEN", "envtok")
+	t.Setenv(envToken, "envtok")
 	if _, err := runRoot(t, "login", "http://srv"); err != nil {
 		t.Fatal(err)
 	}
@@ -337,14 +338,14 @@ func TestUseAddAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "added "+srv.URL+"/c/default/c1 to nix.conf") {
+	if !strings.Contains(out, "added "+srv.URL+api.Link(api.RouteBinaryCache, "default", "c1")+" to nix.conf") {
 		t.Fatalf("use output: %q", out)
 	}
 	body, err := os.ReadFile(nixConf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "extra-substituters = "+srv.URL+"/c/default/c1") ||
+	if !strings.Contains(string(body), "extra-substituters = "+srv.URL+api.Link(api.RouteBinaryCache, "default", "c1")) ||
 		!strings.Contains(string(body), "extra-trusted-public-keys = "+testKey("c1")) {
 		t.Fatalf("nix.conf: %q", body)
 	}
@@ -354,7 +355,7 @@ func TestUseAddAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ = os.ReadFile(nixConf)
-	if !strings.Contains(string(body), srv.URL+"/c/default/c1 "+srv.URL+"/c/default/c2") ||
+	if !strings.Contains(string(body), srv.URL+api.Link(api.RouteBinaryCache, "default", "c1")+" "+srv.URL+api.Link(api.RouteBinaryCache, "default", "c2")) ||
 		!strings.Contains(string(body), testKey("c1")+" "+testKey("c2")) {
 		t.Fatalf("nix.conf after second use: %q", body)
 	}
@@ -364,15 +365,15 @@ func TestUseAddAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "removed "+srv.URL+"/c/default/c1 from nix.conf") {
+	if !strings.Contains(out, "removed "+srv.URL+api.Link(api.RouteBinaryCache, "default", "c1")+" from nix.conf") {
 		t.Fatalf("remove output: %q", out)
 	}
 	body, _ = os.ReadFile(nixConf)
 	s := string(body)
-	if strings.Contains(s, srv.URL+"/c/default/c1") || strings.Contains(s, testKey("c1")) {
+	if strings.Contains(s, srv.URL+api.Link(api.RouteBinaryCache, "default", "c1")) || strings.Contains(s, testKey("c1")) {
 		t.Fatalf("c1 not removed: %q", s)
 	}
-	if !strings.Contains(s, srv.URL+"/c/default/c2") || !strings.Contains(s, testKey("c2")) {
+	if !strings.Contains(s, srv.URL+api.Link(api.RouteBinaryCache, "default", "c2")) || !strings.Contains(s, testKey("c2")) {
 		t.Fatalf("c2 lost during remove: %q", s)
 	}
 }
@@ -672,11 +673,11 @@ func TestResolveRefUsesWhoami(t *testing.T) {
 	isolateEnv(t)
 	var account string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/whoami" {
+		if r.URL.Path != api.RouteWhoami {
 			http.Error(w, "unexpected path "+r.URL.Path, http.StatusNotFound)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer tok" {
+		if r.Header.Get(api.HeaderAuthorization) != "Bearer tok" {
 			http.Error(w, "bad token", http.StatusUnauthorized)
 			return
 		}

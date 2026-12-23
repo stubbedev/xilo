@@ -105,5 +105,5 @@ func NarHash(s string) (string, error) {
 	if len(b) != 32 {
 		return "", fmt.Errorf("expected 32-byte sha256, got %d bytes", len(b))
 	}
-	return "sha256:" + Base32Encode(b), nil
+	return HashPrefix + Base32Encode(b), nil
 }

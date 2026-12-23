@@ -19,8 +19,8 @@ func TestSwapPreservation(t *testing.T) {
 		Entries: []store.AuditEntry{{Actor: "a", Path: "/x"}},
 		Methods: []string{"GET", "POST"},
 		Classes: []string{"2xx"},
-		Pager:   Pager{Pages: 2, Page: 1, Prev: "/admin/audit", Next: "/admin/audit?page=2", Target: "#audit-results"},
-		Sort:    SortCtx{Path: "/admin/audit", Target: "#audit-results"},
+		Pager:   Pager{Pages: 2, Page: 1, Prev: RouteAudit, Next: RouteAudit + "?page=2", Target: "#audit-results"},
+		Sort:    SortCtx{Path: RouteAudit, Target: "#audit-results"},
 	}
 	if err := AuditPage(d).Render(context.Background(), &b); err != nil {
 		t.Fatal(err)

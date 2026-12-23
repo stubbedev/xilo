@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
 )
 
@@ -33,7 +35,7 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 	setStatus := func(status string) {
 		t.Helper()
-		resp, err := c.PostForm(ts.URL+"/admin/org/admin/status", url.Values{"status": {status}})
+		resp, err := c.PostForm(ts.URL+api.Link(views.RouteOrgStatus, "admin"), url.Values{views.FieldStatus: {status}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +43,7 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 
 	// Active: a public cache answers.
-	if code := get("/c/admin/pub/nix-cache-info"); code != http.StatusOK {
+	if code := get(api.Link(api.RouteCacheInfo, "admin", "pub")); code != http.StatusOK {
 		t.Fatalf("active cache-info → %d", code)
 	}
 
@@ -51,11 +53,11 @@ func TestAccountLifecycle(t *testing.T) {
 	if got := db.AccountStatus(context.Background(), acct.ID); got != store.StatusReadOnly {
 		t.Fatalf("status = %q", got)
 	}
-	if code := get("/c/admin/pub/nix-cache-info"); code != http.StatusOK {
+	if code := get(api.Link(api.RouteCacheInfo, "admin", "pub")); code != http.StatusOK {
 		t.Errorf("read-only cache-info → %d want 200", code)
 	}
 	// ...but it takes nothing new.
-	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/c/admin/pub/api/path", nil)
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+api.Link(api.RoutePath, "admin", "pub"), nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -67,13 +69,13 @@ func TestAccountLifecycle(t *testing.T) {
 
 	// Suspended: nothing answers, public or not.
 	setStatus(store.StatusSuspended)
-	if code := get("/c/admin/pub/nix-cache-info"); code != http.StatusForbidden {
+	if code := get(api.Link(api.RouteCacheInfo, "admin", "pub")); code != http.StatusForbidden {
 		t.Errorf("suspended cache-info → %d want 403", code)
 	}
 
 	// Restored.
 	setStatus(store.StatusActive)
-	if code := get("/c/admin/pub/nix-cache-info"); code != http.StatusOK {
+	if code := get(api.Link(api.RouteCacheInfo, "admin", "pub")); code != http.StatusOK {
 		t.Errorf("restored cache-info → %d want 200", code)
 	}
 

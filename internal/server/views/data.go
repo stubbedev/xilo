@@ -22,7 +22,8 @@ func unlimitedClass(globalStored, serverCap int64) string {
 	return "unlimited"
 }
 
-func dedupRatio(logical, stored int64) string {
+// DedupRatio is how many times over the stored bytes are served.
+func DedupRatio(logical, stored int64) string {
 	if stored <= 0 {
 		return "1.00"
 	}
@@ -74,15 +75,20 @@ func fillPct(used, capacity int64) int {
 	return int(p)
 }
 
+const (
+	fillWarn = "warn"
+	fillOver = "over"
+)
+
 // fillClass grades a capped usage bar: "" (fine), "warn" (≥75%), "over" (≥95%).
 func fillClass(used, capacity int64) string {
 	switch p := fillPct(used, capacity); {
 	case capacity <= 0:
 		return ""
 	case p >= 95:
-		return "over"
+		return fillOver
 	case p >= 75:
-		return "warn"
+		return fillWarn
 	default:
 		return ""
 	}
@@ -91,41 +97,6 @@ func fillClass(used, capacity int64) string {
 // scopeAll reports whether a token's cache list means "every cache".
 func scopeAll(caches []string) bool {
 	return len(caches) == 0 || (len(caches) == 1 && caches[0] == "*")
-}
-
-// durParts splits a duration in seconds into a value + unit (h/d/mo/y) for a
-// number-input + unit-select pair, picking the largest unit that divides
-// evenly (months = 30 d, years = 365 d). Zero → empty value, days preselected.
-func durParts(secs int64) (string, string) {
-	switch {
-	case secs <= 0:
-		return "", "d"
-	case secs%31536000 == 0:
-		return strconv.FormatInt(secs/31536000, 10), "y"
-	case secs%2592000 == 0:
-		return strconv.FormatInt(secs/2592000, 10), "mo"
-	case secs%86400 == 0:
-		return strconv.FormatInt(secs/86400, 10), "d"
-	default:
-		// ponytail: sub-hour retention rounds to hours; nobody GCs by the minute
-		return strconv.FormatInt(secs/3600, 10), "h"
-	}
-}
-
-// sizeParts splits a byte count into a value + binary unit for a number-input
-// + unit-select pair. Zero → empty value, GiB preselected.
-func sizeParts(b int64) (string, string) {
-	switch {
-	case b <= 0:
-		return "", "GiB"
-	case b%(1<<40) == 0:
-		return strconv.FormatInt(b>>40, 10), "TiB"
-	case b%(1<<30) == 0:
-		return strconv.FormatInt(b>>30, 10), "GiB"
-	default:
-		// ponytail: caps come from this form in whole MiB; stray bytes round down
-		return strconv.FormatInt(b>>20, 10), "MiB"
-	}
 }
 
 // durValue / durUnit split a duration for the DurationInput field pair.
@@ -149,9 +120,9 @@ type SortCtx struct {
 
 // URL builds the header link for a column key.
 func (s SortCtx) URL(key string) string {
-	dir := "asc"
-	if s.Key == key && s.Dir == "asc" {
-		dir = "desc"
+	dir := store.SortAsc
+	if s.Key == key && s.Dir == store.SortAsc {
+		dir = store.SortDesc
 	}
 	v := url.Values{}
 	maps.Copy(v, s.Query)
@@ -236,7 +207,7 @@ type OrgInfo struct {
 // account written before the states existed has none, and it is active.
 func (o OrgInfo) StatusOr() string {
 	if o.Status == "" {
-		return "active"
+		return store.StatusActive
 	}
 	return o.Status
 }

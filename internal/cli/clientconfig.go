@@ -11,6 +11,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Environment variables that override the active profile.
+const (
+	envURL   = "XILO_URL"
+	envToken = "XILO_TOKEN"
+	envCache = "XILO_CACHE"
+)
+
+// defaultProfile is the name a profile gets when none was given.
+const defaultProfile = "default"
+
 // serverProfile is one saved server: URL, token, and optionally the default
 // push/use target ("ns/cache") on that server.
 type serverProfile struct {
@@ -51,8 +61,8 @@ func loadClientConfig() clientConfig {
 	}
 	// Fold a legacy flat config into a profile named "default".
 	if c.URL != "" && len(c.Servers) == 0 {
-		c.Servers = map[string]serverProfile{"default": {URL: c.URL, Token: c.Token}}
-		c.Default = "default"
+		c.Servers = map[string]serverProfile{defaultProfile: {URL: c.URL, Token: c.Token}}
+		c.Default = defaultProfile
 	}
 	c.URL, c.Token = "", ""
 	if c.Default == "" {
@@ -102,7 +112,7 @@ func resolveServer(urlFlag, tokenFlag string) (url, token string) {
 	p := activeProfile()
 	url = urlFlag
 	if url == "" {
-		url = os.Getenv("XILO_URL")
+		url = os.Getenv(envURL)
 	}
 	if url == "" {
 		url = p.URL
@@ -119,7 +129,7 @@ func resolveToken(p serverProfile, server, tokenFlag string) string {
 	if tokenFlag != "" {
 		return tokenFlag
 	}
-	if t := os.Getenv("XILO_TOKEN"); t != "" {
+	if t := os.Getenv(envToken); t != "" {
 		return t
 	}
 	if sameServer(server, p.URL) {
@@ -166,7 +176,7 @@ func sameServer(a, b string) bool {
 
 // defaultCache returns the saved default push/use target ("ns/cache"), if any.
 func defaultCache() string {
-	if v := os.Getenv("XILO_CACHE"); v != "" {
+	if v := os.Getenv(envCache); v != "" {
 		return v
 	}
 	return activeProfile().Cache

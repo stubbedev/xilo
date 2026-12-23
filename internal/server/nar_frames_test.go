@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/stubbedev/xilo/internal/api"
 )
 
 func TestZstdNarIsTheStoredFramesInOrder(t *testing.T) {
@@ -26,14 +27,14 @@ func TestZstdNarIsTheStoredFramesInOrder(t *testing.T) {
 
 	resp := rawGet(t, ts, "/c/default/c/nar/"+h32+".nar", "zstd", "")
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "zstd" {
-		t.Fatalf("status %d, Content-Encoding %q", resp.StatusCode, resp.Header.Get("Content-Encoding"))
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(api.HeaderContentEncoding) != api.EncodingZstd {
+		t.Fatalf("status %d, Content-Encoding %q", resp.StatusCode, resp.Header.Get(api.HeaderContentEncoding))
 	}
 	wire, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resp.Header.Get("Content-Length"); got != strconv.Itoa(len(wire)) {
+	if got := resp.Header.Get(api.HeaderContentLength); got != strconv.Itoa(len(wire)) {
 		t.Fatalf("Content-Length %s for %d bytes on the wire", got, len(wire))
 	}
 	dec, err := zstd.NewReader(bytes.NewReader(wire))

@@ -24,6 +24,7 @@ import (
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/chunk"
 	"github.com/stubbedev/xilo/internal/config"
+	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/storage"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -44,7 +45,7 @@ func heldRequest(t *testing.T, ts *httptest.Server, method, path, body string, h
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	header.Set("Content-Length", strconv.Itoa(len(body)))
+	header.Set(api.HeaderContentLength, strconv.Itoa(len(body)))
 	fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: %s\r\n", method, path, ts.Listener.Addr())
 	if err := header.Write(conn); err != nil {
 		t.Fatal(err)
@@ -68,28 +69,30 @@ func heldRequest(t *testing.T, ts *httptest.Server, method, path, body string, h
 
 func heldForm(t *testing.T, ts *httptest.Server, c *userClient, path string, form url.Values) func() (int, string) {
 	t.Helper()
-	h := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
+	h := http.Header{api.HeaderContentType: {api.MediaForm}}
 	for _, k := range c.Jar.Cookies(must(url.Parse(ts.URL + path))) {
-		h.Add("Cookie", k.Name+"="+k.Value)
+		h.Add(api.HeaderCookie, k.Name+"="+k.Value)
 	}
 	return heldRequest(t, ts, http.MethodPost, path, form.Encode(), h)
 }
 
-func bearer(secret string) http.Header { return http.Header{"Authorization": {"Bearer " + secret}} }
+func bearer(secret string) http.Header {
+	return http.Header{api.HeaderAuthorization: {"Bearer " + secret}}
+}
 
 func TestAFormIsJudgedWhenItArrives(t *testing.T) {
 	_, db, ts := mtServer(t)
-	alice := must(db.CreateUser("alice", "a@x.test", passHash(t, "alicepass1"), "user"))
-	mallory := must(db.CreateUser("mallory", "m@x.test", passHash(t, "mallorypw1"), "user"))
+	alice := must(db.CreateUser("alice", "a@x.test", passHash(t, "alicepass1"), store.RoleUser))
+	mallory := must(db.CreateUser("mallory", "m@x.test", passHash(t, "mallorypw1"), store.RoleUser))
 	acme := must(db.CreateOrg("acme", alice.ID, noPlan))
-	if err := db.SetMember(acme.ID, mallory.ID, "admin"); err != nil {
+	if err := db.SetMember(acme.ID, mallory.ID, store.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
 	must(db.CreateCache("acme", "main", false, 40))
 
 	mc := loginAs(t, ts, "mallory", "mallorypw1")
-	rejoin := heldForm(t, ts, mc, "/admin/org/acme/members", url.Values{"user": {"mallory"}, "role": {"admin"}})
-	mint := heldForm(t, ts, mc, "/admin/cache/acme/main/tokens", url.Values{"name": {"x"}, "pull": {"1"}})
+	rejoin := heldForm(t, ts, mc, api.Link(views.RouteOrgMembers, "acme"), url.Values{views.FieldUser: {"mallory"}, views.FieldRole: {store.RoleAdmin}})
+	mint := heldForm(t, ts, mc, api.Link(views.RouteCacheTokens, "acme", "main"), url.Values{views.FieldName: {"x"}, "pull": {"1"}})
 	if err := db.RemoveMember(acme.ID, mallory.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +109,7 @@ func TestAFormIsJudgedWhenItArrives(t *testing.T) {
 	}
 
 	ac := loginAs(t, ts, "alice", "alicepass1")
-	change := heldForm(t, ts, ac, "/admin/account/password", url.Values{"current": {"alicepass1"}, "new": {"attackerpw1"}, "confirm": {"attackerpw1"}})
+	change := heldForm(t, ts, ac, views.RoutePassword, url.Values{views.FieldCurrent: {"alicepass1"}, views.FieldNew: {"attackerpw1"}, views.FieldConfirm: {"attackerpw1"}})
 	rotated := passHash(t, "rotated-by-alice")
 	if err := db.SetUserPassword(alice.ID, rotated); err != nil {
 		t.Fatal(err)
@@ -126,12 +129,12 @@ func TestATokenIsJudgedWhenTheBodyArrives(t *testing.T) {
 		name, method, path, body string
 		perms                    []string
 	}{
-		{"mint a token", http.MethodPost, "/api/v1/tokens", `{"name":"back","perms":["admin"]}`, []string{"admin"}},
-		{"create a cache", http.MethodPost, "/api/v1/caches", `{"account":"default","name":"back"}`, []string{"admin"}},
-		{"configure", http.MethodPatch, "/api/v1/caches/default/c", `{"public":false}`, []string{"configure"}},
-		{"query paths", http.MethodPost, "/c/default/c/api/get-missing-paths", `{}`, []string{"push"}},
-		{"query chunks", http.MethodPost, "/c/default/c/api/get-missing-chunks", `{}`, []string{"push"}},
-		{"register a path", http.MethodPut, "/c/default/c/api/path", pathBody, []string{"push"}},
+		{"mint a token", http.MethodPost, api.RouteTokens, `{"name":"back","perms":["admin"]}`, []string{store.PermAdmin}},
+		{"create a cache", http.MethodPost, api.RouteCaches, `{"account":"default","name":"back"}`, []string{store.PermAdmin}},
+		{"configure", http.MethodPatch, api.Link(api.RouteCache, "default", "c"), `{"public":false}`, []string{store.PermConfigure}},
+		{"query paths", http.MethodPost, api.Link(api.RouteMissingPaths, "default", "c"), `{}`, []string{store.PermPush}},
+		{"query chunks", http.MethodPost, api.Link(api.RouteMissingChunks, "default", "c"), `{}`, []string{store.PermPush}},
+		{"register a path", http.MethodPut, api.Link(api.RoutePath, "default", "c"), pathBody, []string{store.PermPush}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			secret, tok, err := db.CreateToken(0, "t", []string{"default/c"}, tt.perms, 0)
@@ -176,12 +179,12 @@ func TestBodiesAreNotReadForStrangers(t *testing.T) {
 			t.Errorf("%s %s → %d", r.method, r.path, w.Code)
 		}
 	}
-	secret, _, err := db.CreateToken(0, "root", nil, []string{"admin"}, 0)
+	secret, _, err := db.CreateToken(0, "root", nil, []string{store.PermAdmin}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", strings.NewReader(`{"name":"`+strings.Repeat("a", maxManageBody)+`"}`))
+	req := httptest.NewRequest(http.MethodPost, api.RouteTokens, strings.NewReader(`{"name":"`+strings.Repeat("a", maxManageBody)+`"}`))
 	req.Header = bearer(secret)
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusRequestEntityTooLarge {
@@ -204,16 +207,16 @@ func TestBodiesAndDownloadsHaveDeadlines(t *testing.T) {
 	if status := putPathReq(t, ts, "c", h32, chunks, narHash, size); status != http.StatusOK {
 		t.Fatal(status)
 	}
-	secret, _, err := db.CreateToken(0, "root", nil, []string{"admin"}, 0)
+	secret, _, err := db.CreateToken(0, "root", nil, []string{store.PermAdmin}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	push, _, err := db.CreateToken(0, "p", []string{"default/c"}, []string{"push"}, 0)
+	push, _, err := db.CreateToken(0, "p", []string{"default/c"}, []string{store.PermPush}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for path, tok := range map[string]string{
-		"/admin/login": "", "/api/v1/tokens": secret, "/c/default/c/api/get-missing-chunks": push,
+		views.RouteLogin: "", api.RouteTokens: secret, api.Link(api.RouteMissingChunks, "default", "c"): push,
 	} {
 		w := &deadlines{ResponseWriter: httptest.NewRecorder()}
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
@@ -226,7 +229,7 @@ func TestBodiesAndDownloadsHaveDeadlines(t *testing.T) {
 	for _, enc := range []string{"zstd", "identity", "gzip"} {
 		w := &deadlines{ResponseWriter: httptest.NewRecorder()}
 		req := httptest.NewRequest(http.MethodGet, "/c/default/c/nar/"+h32+".nar", nil)
-		req.Header.Set("Accept-Encoding", enc)
+		req.Header.Set(api.HeaderAcceptEncoding, enc)
 		s.Handler().ServeHTTP(w, req)
 		if len(w.write) == 0 || time.Until(w.write[len(w.write)-1]) <= 0 {
 			t.Errorf("%s download: write deadlines %v", enc, w.write)
@@ -250,7 +253,7 @@ func TestGzipPastTheLimitServesPlainBytes(t *testing.T) {
 			}
 		}
 		resp := rawGet(t, ts, path, "gzip", "")
-		if got := resp.Header.Get("Content-Encoding"); got != want {
+		if got := resp.Header.Get(api.HeaderContentEncoding); got != want {
 			t.Errorf("request %d: Content-Encoding %q, want %q", i, got, want)
 		}
 		var nar io.Reader = resp.Body
@@ -288,7 +291,7 @@ func TestAChunkCannotCarryExtraBytes(t *testing.T) {
 		"honest":          {chunk.Compress(s.enc, raw), http.StatusOK},
 	} {
 		req := must(http.NewRequest(http.MethodPut, ts.URL+"/c/default/c/api/chunk/"+hash, bytes.NewReader(tt.body)))
-		req.Header.Set("Content-Encoding", "zstd")
+		req.Header.Set(api.HeaderContentEncoding, api.EncodingZstd)
 		resp := must(http.DefaultClient.Do(req))
 		resp.Body.Close()
 		if resp.StatusCode != tt.want {
@@ -359,7 +362,7 @@ func TestPutPathRefusesBeforeTheDatabaseWorks(t *testing.T) {
 	} {
 		req := good
 		edit(&req)
-		resp := put(t, ts, "/c/default/c/api/path", must(json.Marshal(req)), "")
+		resp := put(t, ts, api.Link(api.RoutePath, "default", "c"), must(json.Marshal(req)), "")
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s → %d, want 400", name, resp.StatusCode)
@@ -368,7 +371,7 @@ func TestPutPathRefusesBeforeTheDatabaseWorks(t *testing.T) {
 	if n := st.gets.Load() - before; n != 0 {
 		t.Errorf("refused paths read %d chunks", n)
 	}
-	resp := postJSON(t, ts, "/c/default/c/api/get-missing-chunks", api.MissingReq{Hashes: []string{"nope"}})
+	resp := postJSON(t, ts, api.Link(api.RouteMissingChunks, "default", "c"), api.MissingReq{Hashes: []string{"nope"}})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("get-missing-chunks with a malformed hash → %d", resp.StatusCode)
@@ -429,7 +432,7 @@ func TestMalformedStoreHashesAreNotRemembered(t *testing.T) {
 }
 
 func TestWalletReadsOnlyWhatItCanHold(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	r := httptest.NewRequest(http.MethodGet, views.RouteAdmin, nil)
 	r.AddCookie(&http.Cookie{Name: walletCookie, Value: strings.Repeat("a"+walletSep, 5000)})
 	if n := len(walletIDs(r)); n != maxWallet {
 		t.Fatalf("read %d sessions from the cookie, want %d", n, maxWallet)
@@ -452,7 +455,7 @@ func TestOnlyListedProxiesNameTheClient(t *testing.T) {
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.RemoteAddr = tt.peer
-		r.Header.Set("X-Forwarded-For", tt.forwarded)
+		r.Header.Set(api.HeaderForwardedFor, tt.forwarded)
 		if got := s.clientIP(r); got != tt.want {
 			t.Errorf("peer %s forwarding %q: %s, want %s", tt.peer, tt.forwarded, got, tt.want)
 		}
@@ -469,7 +472,7 @@ func TestSweepsTakeTurnsAndDeletionsAskForOne(t *testing.T) {
 	}
 	<-s.sweeping
 
-	if err := db.PutChunk("default", strings.Repeat("ab", 32), 25, 25, "k", 1); err != nil {
+	if err := db.PutChunk(store.DefaultStorage, strings.Repeat("ab", 32), 25, 25, "k", 1); err != nil {
 		t.Fatal(err)
 	}
 	s.sweepDelay = time.Millisecond
@@ -479,7 +482,7 @@ func TestSweepsTakeTurnsAndDeletionsAskForOne(t *testing.T) {
 	for range 100 {
 		s.sweepSoon() // never blocks
 	}
-	for deadline := time.Now().Add(3 * time.Second); db.HasChunk("default", strings.Repeat("ab", 32)); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Second); db.HasChunk(store.DefaultStorage, strings.Repeat("ab", 32)); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("no sweep followed a deletion with gc.interval unset")
 		}
@@ -522,27 +525,27 @@ func TestTouchesAreBatchedAndForgotten(t *testing.T) {
 func TestSignupAndPasswordRulesAgree(t *testing.T) {
 	_, db, ts := mtServer(t)
 	bootstrapAdmin(t, db)
-	if err := db.SetSetting("allow_registrations", "1"); err != nil {
+	if err := db.SetSetting(store.SettingRegistrations, "1"); err != nil {
 		t.Fatal(err)
 	}
 	admin := adminClient(t, ts)
-	target := must(db.CreateUser("target", "t@x.test", passHash(t, "target-pass"), "user"))
-	alice := must(db.CreateUser("alice", "a@x.test", passHash(t, "alicepass1"), "user"))
+	target := must(db.CreateUser("target", "t@x.test", passHash(t, "target-pass"), store.RoleUser))
+	alice := must(db.CreateUser("alice", "a@x.test", passHash(t, "alicepass1"), store.RoleUser))
 	ac := loginAs(t, ts, "alice", "alicepass1")
 	for pw, want := range map[string]string{strings.Repeat("a", 7): "at least 8", strings.Repeat("a", 73): "at most 72"} {
-		resp := must(http.PostForm(ts.URL+"/register", url.Values{"username": {"new"}, "email": {"n@x.test"}, "password": {pw}}))
+		resp := must(http.PostForm(ts.URL+views.RouteRegister, url.Values{views.FieldUsername: {"new"}, views.FieldEmail: {"n@x.test"}, views.FieldPassword: {pw}}))
 		if b := body(t, resp); !strings.Contains(b, want) {
 			t.Errorf("register with %d bytes: %.120q", len(pw), b)
 		}
 		for path, form := range map[string]url.Values{
-			"/admin/users": {"username": {"new"}, "email": {"n@x.test"}, "password": {pw}},
-			fmt.Sprintf("/admin/users/%d/reset", target.ID): {"password": {pw}},
+			views.RouteUsers: {views.FieldUsername: {"new"}, views.FieldEmail: {"n@x.test"}, views.FieldPassword: {pw}},
+			fmt.Sprintf("/admin/users/%d/reset", target.ID): {views.FieldPassword: {pw}},
 		} {
 			if _, b := postFlash(t, admin, ts.URL+path, form); !strings.Contains(b, want) {
 				t.Errorf("%s with %d bytes does not say %q", path, len(pw), want)
 			}
 		}
-		if _, b := postFlash(t, ac.Client, ts.URL+"/admin/account/password", url.Values{"current": {"alicepass1"}, "new": {pw}, "confirm": {pw}}); !strings.Contains(b, want) {
+		if _, b := postFlash(t, ac.Client, ts.URL+views.RoutePassword, url.Values{views.FieldCurrent: {"alicepass1"}, views.FieldNew: {pw}, views.FieldConfirm: {pw}}); !strings.Contains(b, want) {
 			t.Errorf("change to %d bytes does not say %q", len(pw), want)
 		}
 	}
@@ -557,22 +560,22 @@ func TestSignupAndPasswordRulesAgree(t *testing.T) {
 func TestQuotaRefusalsReachTheAPIAndThePage(t *testing.T) {
 	_, db, ts := mtServer(t)
 	plan := must(db.CreatePlan(&store.Plan{Name: "one", MaxCaches: 1, MaxMembers: 1}))
-	alice := must(db.CreateUser("alice", "a@x.test", passHash(t, "alicepass1"), "user"))
-	must(db.CreateUser("bob", "b@x.test", passHash(t, "bobspass11"), "user"))
+	alice := must(db.CreateUser("alice", "a@x.test", passHash(t, "alicepass1"), store.RoleUser))
+	must(db.CreateUser("bob", "b@x.test", passHash(t, "bobspass11"), store.RoleUser))
 	acme := must(db.CreateOrg("acme", alice.ID, plan.ID))
 	must(db.CreateCache("acme", "first", true, 40))
-	secret, _, err := db.CreateToken(acme.ID, "t", []string{"second"}, []string{"create"}, 0)
+	secret, _, err := db.CreateToken(acme.ID, "t", []string{"second"}, []string{store.PermCreate}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp, b := apiReq(t, ts, http.MethodPost, "/api/v1/caches", secret, api.CreateCacheReq{Account: "acme", Name: "second"}); resp.StatusCode != http.StatusForbidden || !strings.Contains(string(b), "at most 1 caches") {
+	if resp, b := apiReq(t, ts, http.MethodPost, api.RouteCaches, secret, api.CreateCacheReq{Account: "acme", Name: "second"}); resp.StatusCode != http.StatusForbidden || !strings.Contains(string(b), "at most 1 caches") {
 		t.Errorf("api → %d %s", resp.StatusCode, b)
 	}
 	ac := loginAs(t, ts, "alice", "alicepass1")
-	if _, b := postFlash(t, ac.Client, ts.URL+"/admin/caches", url.Values{"name": {"second"}, "namespace": {"acme"}}); !strings.Contains(b, "at most 1 caches") {
+	if _, b := postFlash(t, ac.Client, ts.URL+views.RouteCaches, url.Values{views.FieldName: {"second"}, views.FieldNamespace: {"acme"}}); !strings.Contains(b, "at most 1 caches") {
 		t.Errorf("form: %.200q", b)
 	}
-	if _, b := postFlash(t, ac.Client, ts.URL+"/admin/org/acme/members", url.Values{"user": {"bob"}}); !strings.Contains(b, "at most 1 members") {
+	if _, b := postFlash(t, ac.Client, ts.URL+api.Link(views.RouteOrgMembers, "acme"), url.Values{views.FieldUser: {"bob"}}); !strings.Contains(b, "at most 1 members") {
 		t.Errorf("member form: %.200q", b)
 	}
 	if n := len(must(db.ListAccountCaches(acme.ID))); n != 1 {
@@ -583,7 +586,7 @@ func TestQuotaRefusalsReachTheAPIAndThePage(t *testing.T) {
 func TestOversizedDurationsAreClamped(t *testing.T) {
 	for value, want := range map[string]int64{"293": store.MaxRetention, "1e300": store.MaxRetention, "1": 31536000} {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"x_value": {value}, "x_unit": {"y"}}.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set(api.HeaderContentType, api.MediaForm)
 		if got, ok := formSeconds(r, "x"); !ok || got != want {
 			t.Errorf("%s years = %d, %t; want %d", value, got, ok, want)
 		}

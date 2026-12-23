@@ -154,7 +154,7 @@ func TestVerifyCacheStillCatchesLostBlobs(t *testing.T) {
 	if code := putPathReq(t, ts, "one", h32b, chunks, narHash, narSize); code != 409 {
 		t.Fatalf("put-path over lost blobs → %d, want 409", code)
 	}
-	if db.HasChunk("default", chunks[0]) {
+	if db.HasChunk(store.DefaultStorage, chunks[0]) {
 		t.Fatal("the row of a chunk whose bytes are gone survived the rejection")
 	}
 }

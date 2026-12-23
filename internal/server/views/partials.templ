@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/stubbedev/xilo/internal/store"
 	"github.com/templui/templui/components/badge"
 	"github.com/templui/templui/components/breadcrumb"
 	"github.com/templui/templui/components/button"
@@ -465,7 +466,7 @@ templ SortHead(s SortCtx, key, label, class string) {
 		>
 			<span>{ label }</span>
 			if s.Key == key {
-				if s.Dir == "asc" {
+				if s.Dir == store.SortAsc {
 					@IconClass("chevron-up", 12, "")
 				} else {
 					@IconClass("chevron-down", 12, "")
@@ -538,8 +539,8 @@ templ confirmTriggerButton(c Confirm) {
 // RoleIcon is a person's role as one glyph with the role name in a tooltip
 // and aria-label: superadmin / owner / admin / user / pending.
 templ RoleIcon(role string) {
-	@WithTooltip(T(ctx, "role." + role)) {
-		<span class={ "inline-flex", roleTone(role) } role="img" aria-label={ T(ctx, "role." + role) }>
+	@WithTooltip(T(ctx, "role."+role)) {
+		<span class={ "inline-flex", roleTone(role) } role="img" aria-label={ T(ctx, "role."+role) }>
 			@Icon(roleIcon(role))
 		</span>
 	}
@@ -548,9 +549,9 @@ templ RoleIcon(role string) {
 // StatusGlyph marks an account that is no longer serving normally. Active
 // accounts show nothing: a mark on every row would say only "this is a row".
 templ StatusGlyph(status string) {
-	if status == "readonly" || status == "suspended" {
-		@WithTooltip(T(ctx, "status." + status)) {
-			<span class={ "inline-flex", accountStatusTone(status) } role="img" aria-label={ T(ctx, "status." + status) }>
+	if status == store.StatusReadOnly || status == store.StatusSuspended {
+		@WithTooltip(T(ctx, "status."+status)) {
+			<span class={ "inline-flex", accountStatusTone(status) } role="img" aria-label={ T(ctx, "status."+status) }>
 				@Icon(accountStatusIcon(status))
 			</span>
 		}
@@ -560,8 +561,8 @@ templ StatusGlyph(status string) {
 // StatusIcon renders a token's status as one glyph (check, clock, ban); the
 // word rides in the tooltip and the aria-label.
 templ StatusIcon(status string) {
-	@WithTooltip(T(ctx, "tok." + status)) {
-		<span class={ "inline-flex", statusTone(status) } role="img" aria-label={ T(ctx, "tok." + status) }>
+	@WithTooltip(T(ctx, "tok."+status)) {
+		<span class={ "inline-flex", statusTone(status) } role="img" aria-label={ T(ctx, "tok."+status) }>
 			@Icon(statusIcon(status))
 		</span>
 	}

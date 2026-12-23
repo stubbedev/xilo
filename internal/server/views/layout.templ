@@ -8,8 +8,8 @@ import (
 	"github.com/templui/templui/components/checkbox"
 	"github.com/templui/templui/components/copybutton"
 	"github.com/templui/templui/components/datepicker"
-	"github.com/templui/templui/components/dropdown"
 	"github.com/templui/templui/components/dialog"
+	"github.com/templui/templui/components/dropdown"
 	"github.com/templui/templui/components/input"
 	"github.com/templui/templui/components/inputotp"
 	"github.com/templui/templui/components/label"
@@ -234,7 +234,7 @@ templ favicon() {
 templ appSidebar(section string, nav Nav) {
 	@sidebar.Sidebar(sidebar.Props{ID: "app-sidebar", Collapsible: sidebar.CollapsibleIcon, Collapsed: nav.RailCollapsed}) {
 		@sidebar.Header() {
-			<a href="/admin" class="flex items-center gap-2 px-2 py-1 font-semibold tracking-tight">
+			<a href={ templ.SafeURL(RouteAdmin) } class="flex items-center gap-2 px-2 py-1 font-semibold tracking-tight">
 				@logo("size-5", mark)
 				<span class="group-data-[tui-sidebar-state=collapsed]:hidden">Xilo</span>
 			</a>
@@ -256,25 +256,25 @@ templ appSidebar(section string, nav Nav) {
 						{ T(ctx, "nav.instance") }
 					}
 					@sidebar.Menu() {
-						@navItem("/admin/console", T(ctx, "console.title"), "server-cog", section == "console")
-						@navItem("/admin/settings", T(ctx, "nav.settings"), "settings", section == "settings")
-						@navItem("/admin/status", T(ctx, "nav.status"), "activity", section == "status")
-						@navItem("/admin/audit", T(ctx, "nav.audit"), "scroll-text", section == "audit")
+						@navItem(RouteConsole, T(ctx, "console.title"), "server-cog", section == "console")
+						@navItem(RouteSettings, T(ctx, "nav.settings"), "settings", section == "settings")
+						@navItem(RouteStatus, T(ctx, "nav.status"), "activity", section == "status")
+						@navItem(RouteAudit, T(ctx, "nav.audit"), "scroll-text", section == "audit")
 					}
 				}
 			}
 			@sidebar.Group() {
 				@sidebar.Menu() {
 					if len(nav.Contexts) > 0 {
-						@navItem("/admin", T(ctx, "nav.caches"), "database", section == "caches")
+						@navItem(RouteAdmin, T(ctx, "nav.caches"), "database", section == "caches")
 					}
 					if nav.Orgs {
-						@navItem("/admin/orgs", T(ctx, "org.title"), "building-2", section == "orgs")
+						@navItem(RouteOrgs, T(ctx, "org.title"), "building-2", section == "orgs")
 					}
 					if !nav.IsAdmin {
-						@navItem("/admin/status", T(ctx, "nav.status"), "activity", section == "status")
+						@navItem(RouteStatus, T(ctx, "nav.status"), "activity", section == "status")
 					}
-					@navItem("/admin/account", T(ctx, "nav.account"), "user", section == "account")
+					@navItem(RouteAccount, T(ctx, "nav.account"), "user", section == "account")
 				}
 			}
 		}
@@ -318,13 +318,13 @@ templ themeToggle() {
 templ contextSwitcher(nav Nav) {
 	<form
 		method="post"
-		action="/admin/context"
+		action={ templ.SafeURL(RouteContext) }
 		class="group-data-[tui-sidebar-state=collapsed]:hidden"
 		onchange="if (event.target.name === 'ctx') this.requestSubmit()"
 	>
 		@selectbox.SelectBox() {
 			@selectbox.Trigger(selectbox.TriggerProps{
-				Name:       "ctx",
+				Name:       FieldContext,
 				Class:      "h-8",
 				Attributes: templ.Attributes{"aria-label": T(ctx, "nav.context") + ": " + nav.Active},
 			}) {
@@ -381,11 +381,11 @@ templ userMenu(nav Nav) {
 			}
 			// One form, one button per account: the menu posts a user id, never
 			// a session id — those are the secret the wallet holds.
-			<form method="post" action="/admin/session/switch">
+			<form method="post" action={ templ.SafeURL(RouteSessionSwitch) }>
 				for _, acct := range nav.Sessions {
 					if !acct.Active {
 						@dropdown.Item(dropdown.ItemProps{Class: "p-0"}) {
-							<button type="submit" name="user" value={ itoa(acct.UserID) } class="flex w-full items-center gap-2 px-2 py-1.5 text-left">
+							<button type="submit" name={ FieldUser } value={ itoa(acct.UserID) } class="flex w-full items-center gap-2 px-2 py-1.5 text-left">
 								@Icon("circle-user")
 								<span class="truncate">{ acct.Name }</span>
 							</button>
@@ -395,12 +395,12 @@ templ userMenu(nav Nav) {
 			</form>
 			// Leaves the app shell for the sign-in page, which has a <head> and a
 			// body layout of its own — a boosted swap would splice it into this one.
-			@dropdown.Item(dropdown.ItemProps{Href: "/admin/signin", Class: "justify-start gap-2", Attributes: templ.Attributes{"hx-boost": "false"}}) {
+			@dropdown.Item(dropdown.ItemProps{Href: RouteSignIn, Class: "justify-start gap-2", Attributes: templ.Attributes{"hx-boost": "false"}}) {
 				@Icon("plus")
 				<span>{ T(ctx, "nav.addaccount") }</span>
 			}
 			@dropdown.Separator()
-			<form method="post" action="/admin/logout" hx-boost="false">
+			<form method="post" action={ templ.SafeURL(RouteLogout) } hx-boost="false">
 				@dropdown.Item(dropdown.ItemProps{Class: "p-0"}) {
 					<button type="submit" class="flex w-full items-center gap-2 px-2 py-1.5 text-left text-destructive">
 						@Icon("log-out")
@@ -1120,7 +1120,7 @@ templ NotFound(nav Nav) {
 			</span>
 			<h1 class="text-2xl font-semibold">{ T(ctx, "nf.title") }</h1>
 			<p class="text-muted-foreground">{ T(ctx, "nf.sub") }</p>
-			@button.Button(button.Props{Href: "/admin", Variant: button.VariantOutline}) {
+			@button.Button(button.Props{Href: RouteAdmin, Variant: button.VariantOutline}) {
 				@Icon("arrow-left")
 				<span>{ T(ctx, "nf.back") }</span>
 			}

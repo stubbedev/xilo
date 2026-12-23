@@ -150,7 +150,7 @@ func TestBaseURLGivesTheKeyHost(t *testing.T) {
 		"http://localhost:8080":           "localhost",
 		"https://[::1]:8080":              "::1",
 	} {
-		t.Setenv("XILO_BASE_URL", raw)
+		t.Setenv(EnvBaseURL, raw)
 		c, err := Load("")
 		if err != nil {
 			t.Fatalf("Load(base_url=%q): %v", raw, err)
@@ -163,7 +163,7 @@ func TestBaseURLGivesTheKeyHost(t *testing.T) {
 
 func TestValidateRejectsABaseURLWithoutHost(t *testing.T) {
 	for _, raw := range []string{"xilos.dev", "ftp://xilos.dev", "https://", "https://%zz"} {
-		t.Setenv("XILO_BASE_URL", raw)
+		t.Setenv(EnvBaseURL, raw)
 		if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "base_url") {
 			t.Errorf("base_url %q: err = %v, want a base_url error", raw, err)
 		}
@@ -171,10 +171,10 @@ func TestValidateRejectsABaseURLWithoutHost(t *testing.T) {
 }
 
 func TestEnvOverrides(t *testing.T) {
-	t.Setenv("XILO_ADMIN_PASSWORD", "envpw")
-	t.Setenv("XILO_S3_ACCESS_KEY", "envak")
-	t.Setenv("XILO_S3_SECRET_KEY", "envsk")
-	t.Setenv("XILO_BASE_URL", "https://env.example.com")
+	t.Setenv(EnvAdminPassword, "envpw")
+	t.Setenv(EnvS3AccessKey, "envak")
+	t.Setenv(EnvS3SecretKey, "envsk")
+	t.Setenv(EnvBaseURL, "https://env.example.com")
 	c, err := Load("")
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestS3InsecureEnv(t *testing.T) {
 		val  string
 		want bool
 	}{{"1", true}, {"true", true}, {"false", false}, {"", false}} {
-		t.Setenv("XILO_S3_INSECURE", tc.val)
+		t.Setenv(EnvS3Insecure, tc.val)
 		c, err := Load("")
 		if err != nil {
 			t.Fatal(err)
@@ -208,7 +208,7 @@ func TestEnvBucketDoesNotOverrideExplicitBackend(t *testing.T) {
 	if err := os.WriteFile(path, []byte("storage:\n  backend: local\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XILO_S3_BUCKET", "xilo")
+	t.Setenv(EnvS3Bucket, "xilo")
 	c, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -238,9 +238,9 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestS3FromEnv(t *testing.T) {
-	t.Setenv("XILO_S3_BUCKET", "xilo")
-	t.Setenv("XILO_S3_ENDPOINT", "s3.example.com")
-	t.Setenv("XILO_S3_REGION", "us-east-1")
+	t.Setenv(EnvS3Bucket, "xilo")
+	t.Setenv(EnvS3Endpoint, "s3.example.com")
+	t.Setenv(EnvS3Region, "us-east-1")
 	c, err := Load("")
 	if err != nil {
 		t.Fatal(err)
@@ -255,8 +255,8 @@ func TestS3FromEnv(t *testing.T) {
 }
 
 func TestEnvBeforeDefaults(t *testing.T) {
-	t.Setenv("XILO_DATA_DIR", "/srv/xilo")
-	t.Setenv("XILO_LISTEN", ":9000")
+	t.Setenv(EnvDataDir, "/srv/xilo")
+	t.Setenv(EnvListen, ":9000")
 	c, err := Load("")
 	if err != nil {
 		t.Fatal(err)
@@ -437,7 +437,7 @@ func TestUnknownSettingsAreNamedNotFatal(t *testing.T) {
 }
 
 func TestDatabaseURLErrorHidesTheValue(t *testing.T) {
-	t.Setenv("XILO_DATABASE_URL", "host=db user=x password=SECRET1")
+	t.Setenv(EnvDatabaseURL, "host=db user=x password=SECRET1")
 	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "database.url") || strings.Contains(err.Error(), "SECRET1") {
 		t.Fatalf("err = %v", err)
 	}

@@ -143,17 +143,17 @@ func (s *Server) handleSwitchAccount(w http.ResponseWriter, r *http.Request) {
 	if s.requireUser(w, r) == nil {
 		return
 	}
-	uid, _ := strconv.ParseInt(r.FormValue("user"), 10, 64)
+	uid, _ := strconv.ParseInt(r.FormValue(views.FieldUser), 10, 64)
 	id, ok := s.sessionIDFor(r, uid)
 	if !ok {
-		http.Redirect(w, r, "/admin", http.StatusSeeOther)
+		http.Redirect(w, r, views.RouteAdmin, http.StatusSeeOther)
 		return
 	}
 	s.setSessionCookie(w, id)
 	// The viewing context belongs to the browser, not the person; activeContext
 	// re-checks membership for whoever is now signed in and falls back to their
 	// own default, so a stale slug cannot leak another account's name.
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	http.Redirect(w, r, views.RouteAdmin, http.StatusSeeOther)
 }
 
 // handleSignInPage renders the sign-in form to someone already signed in, so

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
 )
@@ -32,8 +33,8 @@ var bytesFn = func(n int64) string { return strconv.FormatInt(n, 10) + " B" }
 
 func sortCtx() views.SortCtx {
 	return views.SortCtx{
-		Path:      "/admin",
-		Query:     url.Values{"q": {"x"}, "page": {"2"}},
+		Path:      views.RouteAdmin,
+		Query:     url.Values{views.FieldQuery: {"x"}, views.FieldPage: {"2"}},
 		SortParam: "sort", DirParam: "dir", PageParam: "page",
 		Key: "name", Dir: "asc", Target: "#tbl",
 	}
@@ -47,9 +48,9 @@ func demoCache() store.Cache {
 func demoTokens() []store.Token {
 	now := time.Now().Unix()
 	return []store.Token{
-		{ID: 1, Name: "all-perms", Caches: []string{"*"}, Perms: []string{"push", "pull"}, Created: now},
-		{ID: 2, Name: "revoked", Caches: []string{"demo"}, Perms: []string{"pull"}, Revoked: true, Expires: now + 3600, Created: now},
-		{ID: 3, Name: "expired", Caches: []string{"demo"}, Perms: []string{"push"}, Expires: 1, Created: 1},
+		{ID: 1, Name: "all-perms", Caches: []string{"*"}, Perms: []string{store.PermPush, store.PermPull}, Created: now},
+		{ID: 2, Name: "revoked", Caches: []string{"demo"}, Perms: []string{store.PermPull}, Revoked: true, Expires: now + 3600, Created: now},
+		{ID: 3, Name: "expired", Caches: []string{"demo"}, Perms: []string{store.PermPush}, Expires: 1, Created: 1},
 	}
 }
 
@@ -70,10 +71,10 @@ func TestSmokeAllComponents(t *testing.T) {
 		{"Login-nopw-passkeys", views.Login(views.LoginData{NoPassword: true, HasPasskeys: true, CanRegister: true, Flash: views.Flash{Msg: "bad login"}}), "passkey"},
 		{"Login-adding", views.Login(views.LoginData{SignedInAs: "admin", CanRegister: true}), "You stay signed in as admin."},
 		{"LoginCode", views.LoginCode("pending-id", views.Flash{Msg: "wrong code"}), "code"},
-		{"Account", views.Account(views.AccountData{Nav: views.Nav{LoggedIn: true, UserName: "admin"}, User: &store.User{Name: "admin", Role: "owner", Theme: "catppuccin"}, Passkeys: []store.Passkey{{ID: 1, Name: "yubikey", Created: 1}}}), "Appearance"},
-		{"Instance", views.Instance(views.InstanceData{Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true}, Users: []store.User{{ID: 1, Name: "admin", Role: "owner"}}, SelfService: true, AllowRegs: true, Plans: []store.Plan{{ID: 1, Name: "free", MaxCaches: 3, Public: true}}, Flash: views.Flash{Msg: "saved"}}), "saved"},
-		{"Orgs", views.OrgsPage(views.OrgsData{Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true, Orgs: true}, IsAdmin: true, CanCreate: true, Orgs: []views.OrgInfo{{Account: store.Account{ID: 1, Slug: "acme", Kind: "org"}, Members: []store.AccountMember{{UserID: 1, UserName: "admin", Role: "owner"}}}}}), "Workspaces"},
-		{"Console", views.Console(views.ConsoleData{Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true}, Global: store.Global{Caches: 2, Paths: 31, StoredBytes: 4096, LogicalBytes: 8192}, Dedup: "2.00", Users: 3, Orgs: []views.OrgInfo{{Account: store.Account{ID: 1, Slug: "acme", Kind: "org"}}}, Caches: []views.CacheUsage{{Cache: store.Cache{Account: "acme", Name: "web"}}}, Bytes: bytesFn}), "Console"},
+		{"Account", views.Account(views.AccountData{Nav: views.Nav{LoggedIn: true, UserName: "admin"}, User: &store.User{Name: "admin", Role: store.RoleOwner, Theme: "catppuccin"}, Passkeys: []store.Passkey{{ID: 1, Name: "yubikey", Created: 1}}}), "Appearance"},
+		{"Instance", views.Instance(views.InstanceData{Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true}, Users: []store.User{{ID: 1, Name: "admin", Role: store.RoleOwner}}, SelfService: true, AllowRegs: true, Plans: []store.Plan{{ID: 1, Name: "free", MaxCaches: 3, Public: true}}, Flash: views.Flash{Msg: "saved"}}), "saved"},
+		{"Orgs", views.OrgsPage(views.OrgsData{Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true, Orgs: true}, IsAdmin: true, CanCreate: true, Orgs: []views.OrgInfo{{Account: store.Account{ID: 1, Slug: "acme", Kind: store.KindOrg}, Members: []store.AccountMember{{UserID: 1, UserName: "admin", Role: store.RoleOwner}}}}}), "Workspaces"},
+		{"Console", views.Console(views.ConsoleData{Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true}, Global: store.Global{Caches: 2, Paths: 31, StoredBytes: 4096, LogicalBytes: 8192}, Dedup: "2.00", Users: 3, Orgs: []views.OrgInfo{{Account: store.Account{ID: 1, Slug: "acme", Kind: store.KindOrg}}}, Caches: []views.CacheUsage{{Cache: store.Cache{Account: "acme", Name: "web"}}}, Bytes: bytesFn}), "Console"},
 		{"PwHint-empty", views.PwHint(""), ""},
 		{"PwHint-short", views.PwHint("short"), "At least 8"},
 		{"PwHint-weak", views.PwHint("weak"), "Weak"},
@@ -82,7 +83,7 @@ func TestSmokeAllComponents(t *testing.T) {
 		{"TOTPConfirmBody", views.TOTPConfirmBody("nope"), "nope"},
 		{"TOTPEnrollBody", views.TOTPEnrollBody("data:image/png;base64,x", "SECRET", "bad code"), "SECRET"},
 		{"SectionHeader", views.SectionHeader("Head"), "Head"},
-		{"SearchInput", views.SearchInput("/admin", "q", "val", "find...", "#t"), "find..."},
+		{"SearchInput", views.SearchInput(views.RouteAdmin, "q", "val", "find...", "#t"), "find..."},
 		{"StatTile", views.StatTile("box", "42", "things", "kpi1", ""), "42"},
 		{"StatTile-tone", views.StatTile("box", "9", "over", "kpi2", "text-destructive"), "over"},
 		{"EmptyState", views.EmptyState("inbox", "nothing here"), "nothing here"},
@@ -90,15 +91,15 @@ func TestSmokeAllComponents(t *testing.T) {
 		{"StatusIcon-revoked", views.StatusIcon("revoked"), "text-destructive"},
 		{"VisBadge-public", views.VisBadge(true), "Public"},
 		{"VisBadge-private", views.VisBadge(false), "Private"},
-		{"PermBadges", views.PermBadges([]string{"push", "pull"}), "push"},
+		{"PermBadges", views.PermBadges([]string{store.PermPush, store.PermPull}), "push"},
 		{"CopyField", views.CopyField("copy-me"), "copy-me"},
-		{"Crumbs", views.Crumbs(views.Crumb{Label: "Caches", Href: "/admin"}, views.Crumb{Label: "here"}), "aria-current"},
+		{"Crumbs", views.Crumbs(views.Crumb{Label: "Caches", Href: views.RouteAdmin}, views.Crumb{Label: "here"}), "aria-current"},
 		{"PlusButton", views.PlusButton("New thing"), "New thing"},
 		{"DialogFooter", views.DialogFooter("dlg", "plus", "Create"), "Cancel"},
 		{"CardHeaderRow", views.CardHeaderRow("Row title"), "Row title"},
 		{"ListBox", views.ListBox(), "rounded-lg"},
 		{"ExpiryField", views.ExpiryField("dlg", nil), "Never"},
-		{"ConfirmForm", views.ConfirmForm(views.Confirm{ID: "c1", Action: "/admin/gc", Title: "Sure?", Message: "Really?", ConfirmLabel: "Yes", ConfirmIcon: "check", TriggerLabel: "Delete", TriggerIcon: "trash-2"}), "Delete"},
+		{"ConfirmForm", views.ConfirmForm(views.Confirm{ID: "c1", Action: views.RouteGC, Title: "Sure?", Message: "Really?", ConfirmLabel: "Yes", ConfirmIcon: "check", TriggerLabel: "Delete", TriggerIcon: "trash-2"}), "Delete"},
 		{"NotFound-in", views.NotFound(views.Nav{LoggedIn: true}), "not found"},
 		{"NotFound-out", views.NotFound(views.Nav{}), "not found"},
 		{"Icon", views.Icon("check"), "svg"},
@@ -284,8 +285,8 @@ func TestSmokeAuditPage(t *testing.T) {
 	d := views.AuditData{
 		Nav: views.Nav{LoggedIn: true, UserName: "admin", IsAdmin: true},
 		Entries: []store.AuditEntry{
-			{ID: 2, TS: now, Actor: "alice", Method: "DELETE", Path: "/admin/cache/default/demo/delete", Status: 303, IP: "10.0.0.1", UserAgent: "Mozilla/5.0", DurationMs: 7},
-			{ID: 1, TS: now, Method: "POST", Path: "/api/v1/caches", Status: 201, IP: "10.0.0.2", DurationMs: 42},
+			{ID: 2, TS: now, Actor: "alice", Method: "DELETE", Path: api.Link(views.RouteCacheDelete, "default", "demo"), Status: 303, IP: "10.0.0.1", UserAgent: "Mozilla/5.0", DurationMs: 7},
+			{ID: 1, TS: now, Method: "POST", Path: api.RouteCaches, Status: 201, IP: "10.0.0.2", DurationMs: 42},
 		},
 		Query:   "demo",
 		Method:  "DELETE",
@@ -294,11 +295,11 @@ func TestSmokeAuditPage(t *testing.T) {
 		Classes: []string{"2xx", "4xx"},
 		Stats:   store.AuditStats{Total: 1234, Failed: 5, Actors: 3, AvgMs: 12},
 		Total:   2,
-		Pager:   views.Pager{Page: 1, Pages: 2, Next: "/admin/audit?page=2"},
+		Pager:   views.Pager{Page: 1, Pages: 2, Next: views.RouteAudit + "?page=2"},
 		Sort:    sortCtx(),
 	}
 	out := render(t, "AuditPage", views.AuditPage(d))
-	for _, want := range []string{"alice", "DELETE", "/admin/cache/default/demo/delete", "10.0.0.1", "system", "42",
+	for _, want := range []string{"alice", "DELETE", api.Link(views.RouteCacheDelete, "default", "demo"), "10.0.0.1", "system", "42",
 		// summary tiles + filter chips carrying the active search
 		"1.2k", "Failed", "Actors", "method=POST", "status=2xx", "q=x"} {
 		if !strings.Contains(out, want) {

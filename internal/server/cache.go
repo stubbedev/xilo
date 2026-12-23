@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/narinfo"
 	"github.com/stubbedev/xilo/internal/pgzip"
 	"github.com/stubbedev/xilo/internal/storage"
@@ -34,7 +35,7 @@ func (p cachePolicy) set(w http.ResponseWriter, c *store.Cache) {
 	if c.Public {
 		v = p.public
 	}
-	w.Header().Set("Cache-Control", v)
+	w.Header().Set(api.HeaderCacheControl, v)
 }
 
 func (s *Server) handleCacheInfo(w http.ResponseWriter, r *http.Request) {
@@ -45,13 +46,13 @@ func (s *Server) handleCacheInfo(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePull(w, r, c) {
 		return
 	}
-	w.Header().Set("Content-Type", "text/x-nix-cache-info")
+	w.Header().Set(api.HeaderContentType, api.MediaCacheInfo)
 	fmt.Fprintf(w, "StoreDir: %s\nWantMassQuery: 1\nPriority: %d\n", narinfo.StoreDir, c.Priority)
 }
 
 func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
-	file := r.PathValue("file")
-	if !strings.HasSuffix(file, ".narinfo") {
+	file := r.PathValue(api.ParamFile)
+	if !strings.HasSuffix(file, narinfo.NarinfoSuffix) {
 		// Also catches stray browser URLs like /admin/typo (cache="admin").
 		s.notFoundNegotiated(w, r)
 		return
@@ -63,7 +64,7 @@ func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePull(w, r, c) {
 		return
 	}
-	storeHash := strings.TrimSuffix(file, ".narinfo")
+	storeHash := strings.TrimSuffix(file, narinfo.NarinfoSuffix)
 	if !narinfo.ValidStoreHash(storeHash) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -83,13 +84,13 @@ func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 	s.metrics.narinfoHit.Add(1)
 	s.touches.touch(c.ID, storeHash, timeNow())
 
-	w.Header().Set("Content-Type", "text/x-nix-narinfo")
+	w.Header().Set(api.HeaderContentType, api.MediaNarinfo)
 	// Cache hard, but key validators on CONTENT, not the store hash: a re-push
 	// can upsert different bytes under the same store hash, and the signature
 	// changes on key rotation — a CDN holding the old narinfo against a new
 	// NAR would hand clients a permanent hash mismatch.
 	cacheForever.set(w, c)
-	w.Header().Set("ETag", ent.etag)
+	w.Header().Set(api.HeaderETag, ent.etag)
 	io.WriteString(w, ent.body)
 }
 
@@ -129,8 +130,8 @@ func (s *Server) renderNarinfo(c *store.Cache, storeHash string, p *store.PathMe
 	}
 	ni := &narinfo.NarInfo{
 		StorePath:   p.StorePath,
-		URL:         "nar/" + storeHash + ".nar",
-		Compression: "none",
+		URL:         "nar/" + storeHash + narinfo.NarSuffix,
+		Compression: narinfo.CompressionNone,
 		FileHash:    p.NarHash,
 		FileSize:    p.NarSize,
 		NarHash:     p.NarHash,
@@ -223,7 +224,7 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePull(w, r, c) {
 		return
 	}
-	storeHash := strings.TrimSuffix(r.PathValue("id"), ".nar")
+	storeHash := strings.TrimSuffix(r.PathValue(api.ParamID), narinfo.NarSuffix)
 	if !narinfo.ValidStoreHash(storeHash) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -255,14 +256,14 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	// The narinfo advertises Compression: none (FileHash == NarHash). We may
 	// still compress the HTTP transfer via Content-Encoding, which Nix's curl
 	// transparently decodes — saves bandwidth without touching the NAR hash.
-	w.Header().Set("Content-Type", "application/x-nix-nar")
+	w.Header().Set(api.HeaderContentType, api.MediaNar)
 	cacheForever.set(w, c)
-	w.Header().Set("ETag", contentETag(p.narHash, "")) // NAR bytes ⇔ NarHash
+	w.Header().Set(api.HeaderETag, contentETag(p.narHash, "")) // NAR bytes ⇔ NarHash
 
 	// Existence probes are not downloads: don't read a single chunk (net/http
 	// would discard the body) and don't count them as served NARs/bytes.
 	if r.Method == http.MethodHead {
-		w.Header().Set("Content-Length", strconv.FormatUint(p.narSize, 10))
+		w.Header().Set(api.HeaderContentLength, strconv.FormatUint(p.narSize, 10))
 		return
 	}
 	s.metrics.narServed.Add(1)
@@ -275,7 +276,7 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	// frames and a concatenation of frames is a valid stream (RFC 8878), so
 	// the whole transfer costs zero compression CPU and has an exact
 	// Content-Length. Identity/gzip clients pay the decompress (+ gzip).
-	acc := parseAcceptEncoding(r.Header.Get("Accept-Encoding"))
+	acc := parseAcceptEncoding(r.Header.Get(api.HeaderAcceptEncoding))
 	body := &narBody{ResponseWriter: w, conn: http.NewResponseController(w), timeout: narWriteTimeout}
 	if err := s.streamNar(r.Context(), body, c, refs, p.narSize, acc); err != nil {
 		body.fail(r, err)
@@ -283,13 +284,13 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamNar(ctx context.Context, w *narBody, c *store.Cache, refs []store.ChunkRef, narSize uint64, acc acceptEncodings) error {
-	if acc.allows("zstd") {
+	if acc.allows(api.EncodingZstd) {
 		var clen int64
 		for _, ref := range refs {
 			clen += ref.CSize
 		}
-		w.Header().Set("Content-Encoding", "zstd")
-		w.Header().Set("Content-Length", strconv.FormatInt(clen, 10))
+		w.Header().Set(api.HeaderContentEncoding, api.EncodingZstd)
+		w.Header().Set(api.HeaderContentLength, strconv.FormatInt(clen, 10))
 		st := s.stOf(c.Storage)
 		if files, ok := st.(storage.FileOpener); ok && !st.LatencyBound() {
 			return s.sendFrames(w, files, refs)
@@ -306,8 +307,8 @@ func (s *Server) streamNar(ctx context.Context, w *narBody, c *store.Cache, refs
 			return werr
 		})
 	}
-	if !acc.allows("gzip") || !s.startGzip() {
-		w.Header().Set("Content-Length", strconv.FormatUint(narSize, 10))
+	if !acc.allows(api.EncodingGzip) || !s.startGzip() {
+		w.Header().Set(api.HeaderContentLength, strconv.FormatUint(narSize, 10))
 		return s.eachChunkOrdered(ctx, refs, s.readAhead(c.Storage), func(raw []byte) error {
 			s.metrics.narBytes.Add(int64(len(raw)))
 			_, werr := w.Write(raw)
@@ -315,7 +316,7 @@ func (s *Server) streamNar(ctx context.Context, w *narBody, c *store.Cache, refs
 		})
 	}
 	defer func() { <-s.gzipSem }()
-	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set(api.HeaderContentEncoding, api.EncodingGzip)
 	gz := pgzip.NewWriter(w)
 	if err := s.eachChunkOrdered(ctx, refs, s.readAhead(c.Storage), func(raw []byte) error {
 		s.metrics.narBytes.Add(int64(len(raw)))
@@ -412,7 +413,7 @@ func (s *Server) addEgress(accountID, n int64) {
 // flushEgress persists and resets the in-memory egress counters (called from
 // the status sampler tick). Monthly rollups keyed YYYY-MM.
 func (s *Server) flushEgress() {
-	month := time.Now().UTC().Format("2006-01")
+	month := store.EgressMonth(time.Now())
 	s.egress.Range(func(k, v any) bool {
 		n := v.(*atomic.Int64).Swap(0)
 		if n > 0 {
@@ -428,7 +429,7 @@ func (s *Server) flushEgress() {
 // NAR hash, plus the signing pubkey for narinfo (whose body embeds the
 // signature). "sha256:<b32>" → a short quoted tag.
 func contentETag(narHash, pubKey string) string {
-	tag := strings.TrimPrefix(narHash, "sha256:")
+	tag := strings.TrimPrefix(narHash, narinfo.HashPrefix)
 	if pubKey != "" {
 		sum := sha256.Sum256([]byte(narHash + "|" + pubKey))
 		tag = hex.EncodeToString(sum[:16])
@@ -439,11 +440,11 @@ func contentETag(narHash, pubKey string) string {
 // negotiateEncoding prefers zstd, then gzip, honoring q=0 (explicit refusal).
 func negotiateEncoding(accept string) string {
 	acc := parseAcceptEncoding(accept)
-	if acc.allows("zstd") {
-		return "zstd"
+	if acc.allows(api.EncodingZstd) {
+		return api.EncodingZstd
 	}
-	if acc.allows("gzip") {
-		return "gzip"
+	if acc.allows(api.EncodingGzip) {
+		return api.EncodingGzip
 	}
 	return ""
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/push"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 func tokenCmd() *cobra.Command {
@@ -31,16 +32,16 @@ func tokenCreateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var perms []string
 			if canPush {
-				perms = append(perms, "push")
+				perms = append(perms, store.PermPush)
 			}
 			if canPull {
-				perms = append(perms, "pull")
+				perms = append(perms, store.PermPull)
 			}
 			if manage {
-				perms = append(perms, "manage")
+				perms = append(perms, store.PermManage)
 			}
 			if admin {
-				perms = append(perms, "admin")
+				perms = append(perms, store.PermAdmin)
 			}
 			if len(perms) == 0 {
 				return errors.New("give at least one of --push / --pull / --manage / --admin")
@@ -69,7 +70,7 @@ func tokenCreateCmd() *cobra.Command {
 			var t api.Token
 			if apic != nil {
 				var resp api.CreateTokenResp
-				if err := apic.do(http.MethodPost, "/api/v1/tokens",
+				if err := apic.do(http.MethodPost, api.RouteTokens,
 					api.CreateTokenReq{Name: args[0], Account: account, Caches: caches, Perms: perms, Expires: expires}, &resp); err != nil {
 					return err
 				}
@@ -124,7 +125,7 @@ func tokenListCmd() *cobra.Command {
 			}
 			var toks []api.Token
 			if apic != nil {
-				if err := apic.do(http.MethodGet, "/api/v1/tokens", nil, &toks); err != nil {
+				if err := apic.do(http.MethodGet, api.RouteTokens, nil, &toks); err != nil {
 					return err
 				}
 			} else {
@@ -141,16 +142,16 @@ func tokenListCmd() *cobra.Command {
 			now := time.Now().Unix()
 			trows := make([][]string, 0, len(toks))
 			for _, t := range toks {
-				state := styleOK("active")
+				state := styleOK(store.TokenActive)
 				switch {
 				case t.Revoked:
-					state = styleWarn("revoked")
+					state = styleWarn(store.TokenRevoked)
 				case t.Expires != 0 && now >= t.Expires:
-					state = styleDim("expired")
+					state = styleDim(store.TokenExpired)
 				}
 				exp := "never"
 				if t.Expires != 0 {
-					exp = time.Unix(t.Expires, 0).Format("2006-01-02")
+					exp = time.Unix(t.Expires, 0).Format(time.DateOnly)
 				}
 				scope := strings.Join(t.Caches, ",")
 				if t.Account != "" {
@@ -182,7 +183,7 @@ func tokenRevokeCmd() *cobra.Command {
 				return err
 			}
 			if apic != nil {
-				if err := apic.do(http.MethodPost, "/api/v1/tokens/"+args[0]+"/revoke", nil, nil); err != nil {
+				if err := apic.do(http.MethodPost, api.Link(api.RouteTokenRevoke, args[0]), nil, nil); err != nil {
 					return err
 				}
 			} else {

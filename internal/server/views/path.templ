@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/stubbedev/xilo/internal/api"
 	"strings"
 
 	"github.com/stubbedev/xilo/internal/narinfo"
@@ -30,9 +31,9 @@ type PathData struct {
 
 templ PathDetail(d PathData) {
 	{{ _, name := pathParts(d.Path.StorePath) }}
-	{{ narinfoURL := d.BaseURL + "/c/" + d.Cache.Ref() + "/" + narinfo.StoreHash(d.Path.StorePath) + ".narinfo" }}
+	{{ narinfoURL := api.CacheURL(d.BaseURL, d.Cache.Ref()) + "/" + narinfo.StoreHash(d.Path.StorePath) + narinfo.NarinfoSuffix }}
 	@Layout(name, "caches", d.Nav, Flash{}) {
-		@Crumbs(Crumb{T(ctx, "nav.caches"), "/admin"}, Crumb{d.Cache.Ref(), "/admin/cache/" + d.Cache.Ref()}, Crumb{name, ""})
+		@Crumbs(Crumb{T(ctx, "nav.caches"), RouteAdmin}, Crumb{d.Cache.Ref(), CacheLink(RouteCache, d.Cache.Ref())}, Crumb{name, ""})
 		@PageHeaderCode(name, d.Path.StorePath) {
 			if d.Broken {
 				@WithTooltip(T(ctx, "path.brokenhint")) {

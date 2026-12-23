@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/stubbedev/xilo/internal/api"
 )
 
 func BenchmarkPutChunk(b *testing.B) {
@@ -47,7 +48,7 @@ func BenchmarkPutChunk(b *testing.B) {
 				req := httptest.NewRequest(http.MethodPut, "/c/default/c/api/chunk/"+hex.EncodeToString(sum[:]), strings.NewReader(string(body)))
 				req.ContentLength = int64(len(body))
 				if encoding != "" {
-					req.Header.Set("Content-Encoding", encoding)
+					req.Header.Set(api.HeaderContentEncoding, encoding)
 				}
 				rec := httptest.NewRecorder()
 				b.StartTimer()

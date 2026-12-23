@@ -20,7 +20,7 @@ templ Dashboard(d DashboardData) {
 		} else {
 			@PageHeader(T(ctx, "dash.title"), T(ctx, "dash.subtitle"))
 		}
-		@DedupBar(d.Global.LogicalBytes, d.Global.StoredBytes, dedupRatio(d.Global.LogicalBytes, d.Global.StoredBytes), d.Bytes)
+		@DedupBar(d.Global.LogicalBytes, d.Global.StoredBytes, DedupRatio(d.Global.LogicalBytes, d.Global.StoredBytes), d.Bytes)
 		@StatRow() {
 			@StatTile("database", Count(d.Global.Caches), T(ctx, "kpi.caches"), "", "")
 			@StatTile("package", Count(d.Global.Paths), T(ctx, "kpi.paths"), "", "")
@@ -32,7 +32,7 @@ templ Dashboard(d DashboardData) {
 		// controls asking to be ignored.
 		if !firstRun(d) {
 			@SectionHeader(T(ctx, "caches.title")) {
-				@SearchInput("/admin", "caches[q]", d.CacheQuery, T(ctx, "caches.search"), "#cache-list")
+				@SearchInput(RouteAdmin, GroupCaches+SuffixQuery, d.CacheQuery, T(ctx, "caches.search"), TargetCaches)
 				if len(d.Accounts) > 0 {
 					@newCacheDialog(d)
 				} else {
@@ -42,7 +42,7 @@ templ Dashboard(d DashboardData) {
 		}
 		// The list ids are htmx swap targets, so these two sections keep their
 		// own wrappers instead of going through ListSection.
-		<div id="cache-list" class="mb-8">
+		<div id={ TargetCaches[1:] } class="mb-8">
 			if len(d.Caches) == 0 {
 				if d.CacheQuery != "" {
 					@EmptyState("database", T(ctx, "empty.nomatch"))
@@ -64,7 +64,7 @@ templ Dashboard(d DashboardData) {
 		if !firstRun(d) {
 			@SectionHeader(T(ctx, "tokens.title")) {
 				if !noTokensYet(d) {
-					@SearchInput("/admin", "tokens[q]", d.TokenQuery, T(ctx, "tokens.search"), "#token-list")
+					@SearchInput(RouteAdmin, GroupTokens+SuffixQuery, d.TokenQuery, T(ctx, "tokens.search"), TargetTokens)
 					if canMintToken(d) {
 						@newTokenDialog(d)
 					} else {
@@ -72,7 +72,7 @@ templ Dashboard(d DashboardData) {
 					}
 				}
 			}
-			<div id="token-list">
+			<div id={ TargetTokens[1:] }>
 			if len(d.Tokens) == 0 {
 				if d.TokenQuery != "" {
 					@EmptyState("key-round", T(ctx, "empty.nomatch"))
@@ -95,11 +95,11 @@ templ Dashboard(d DashboardData) {
 								// The scope column takes the slack, not the name:
 								// a cache reference is the long value here, and
 								// names sat alone in 500px of nothing.
-								@SortHead(d.TokenSort, "name", T(ctx, "tokens.name"), "w-64")
-								@SortHead(d.TokenSort, "perms", T(ctx, "tokens.perms"), "w-32")
-								@SortHead(d.TokenSort, "scope", T(ctx, "tokens.scope"), "")
-								@SortHead(d.TokenSort, "expires", T(ctx, "tokens.expires"), "w-28")
-								@SortHead(d.TokenSort, "status", T(ctx, "tokens.status"), "w-20")
+									@SortHead(d.TokenSort, SortByName, T(ctx, "tokens.name"), "w-64")
+									@SortHead(d.TokenSort, SortByPerms, T(ctx, "tokens.perms"), "w-32")
+									@SortHead(d.TokenSort, SortByScope, T(ctx, "tokens.scope"), "")
+									@SortHead(d.TokenSort, SortByExpires, T(ctx, "tokens.expires"), "w-28")
+									@SortHead(d.TokenSort, store.SortByStatus, T(ctx, "tokens.status"), "w-20")
 								@table.Head(table.HeadProps{Class: "w-24 text-right"}) {
 									{ T(ctx, "tokens.actions") }
 								}
@@ -176,7 +176,7 @@ templ cacheRow(u CacheUsage, bytes func(int64) string) {
 			// row is what travels when you open it (vtStyle). `block` is load-bearing:
 			// a named inline element that breaks across lines makes several boxes, and
 			// the browser skips the whole transition rather than animate one of them.
-			<a href={ templ.SafeURL("/admin/cache/" + u.Cache.Ref()) } class="block truncate text-sm font-medium hover:underline" style={ vtStyle(u.Cache.Ref()) }>
+			<a href={ templ.SafeURL(CacheLink(RouteCache, u.Cache.Ref())) } class="block truncate text-sm font-medium hover:underline" style={ vtStyle(u.Cache.Ref()) }>
 				<span class="text-muted-foreground">{ u.Cache.Account }/</span>{ u.Cache.Name }
 			</a>
 			@VisBadge(u.Cache.Public)
@@ -246,7 +246,7 @@ templ tokenRow(d DashboardData, t store.Token) {
 				if TokenActive(t) {
 					@ConfirmForm(Confirm{
 						ID:             "revoke-" + strconv.FormatInt(t.ID, 10),
-						Action:         "/admin/tokens/" + strconv.FormatInt(t.ID, 10) + "/revoke",
+						Action:         IDLink(RouteTokenRevoke, t.ID),
 						Title:          T(ctx, "tok.revoketitle"),
 						Message:        Tf(ctx, "tok.revokemsg", t.Name),
 						ConfirmLabel:   T(ctx, "tokens.revoke"),
@@ -283,12 +283,12 @@ templ newCacheDialog(d DashboardData) {
 			@PlusButton(T(ctx, "action.new"))
 		}
 		@DialogBox(T(ctx, "caches.new"), T(ctx, "caches.newhint"), true) {
-			<form method="post" action="/admin/caches" class="mt-2 space-y-4">
+			<form method="post" action={ templ.SafeURL(RouteCaches) } class="mt-2 space-y-4">
 				@Field("", T(ctx, "caches.account")) {
-					@AccountSelect("namespace", defaultAccount(d), T(ctx, "caches.pickaccount"), d.Accounts)
+					@AccountSelect(FieldNamespace, defaultAccount(d), T(ctx, "caches.pickaccount"), d.Accounts)
 				}
 				@Field("cache-name", T(ctx, "caches.name")) {
-					@input.Input(input.Props{ID: "cache-name", Name: "name", Placeholder: T(ctx, "ph.cachename"), Required: true, Attributes: templ.Attributes{"pattern": "[-a-zA-Z0-9_]+", "autocomplete": "off"}})
+					@input.Input(input.Props{ID: "cache-name", Name: FieldName, Placeholder: T(ctx, "ph.cachename"), Required: true, Attributes: templ.Attributes{"pattern": "[-a-zA-Z0-9_]+", "autocomplete": "off"}})
 				}
 				if d.IsAdmin && len(d.Storages) > 1 {
 					@Field("", T(ctx, "caches.storage")) {
@@ -310,7 +310,7 @@ templ newTokenDialog(d DashboardData) {
 			@PlusButton(T(ctx, "action.new"))
 		}
 		@DialogBox(T(ctx, "tokens.newtitle"), T(ctx, "tokens.newhint"), true) {
-			@tokenFormBody("/admin/tokens", nil, d, "plus", T(ctx, "action.create"), "dlg-token")
+			@tokenFormBody(RouteTokens, nil, d, "plus", T(ctx, "action.create"), "dlg-token")
 		}
 	}
 }
@@ -323,7 +323,7 @@ templ editTokenDialog(d DashboardData, t store.Token) {
 			@RowAction("square-pen", T(ctx, "action.edit"), false)
 		}
 		@DialogBox(T(ctx, "tokens.edittitle"), T(ctx, "tokens.edithint"), true) {
-			@tokenFormBody("/admin/tokens/"+strconv.FormatInt(t.ID, 10)+"/edit", &t, d, "check", T(ctx, "action.save"), id)
+			@tokenFormBody(IDLink(RouteTokenEdit, t.ID), &t, d, "check", T(ctx, "action.save"), id)
 		}
 	}
 }
@@ -332,16 +332,16 @@ templ editTokenDialog(d DashboardData, t store.Token) {
 templ tokenFormBody(action string, t *store.Token, d DashboardData, submitIcon, submitLabel, dlgID string) {
 	<form method="post" action={ templ.SafeURL(action) } class="mt-2 space-y-4">
 		@Field(dlgID+"-name", T(ctx, "tokens.name")) {
-			@input.Input(input.Props{ID: dlgID + "-name", Name: "name", Value: tokenName(t), Placeholder: T(ctx, "ph.tokenname"), Required: true, Attributes: templ.Attributes{"autocomplete": "off"}})
+			@input.Input(input.Props{ID: dlgID + "-name", Name: FieldName, Value: tokenName(t), Placeholder: T(ctx, "ph.tokenname"), Required: true, Attributes: templ.Attributes{"autocomplete": "off"}})
 		}
 		@FieldInfo("", T(ctx, "tokens.scope"), T(ctx, "tokens.scopehint")) {
 			@ScopeSelect("cache", tokenScopeValue(t, d), tokenScopeCaches(t, d))
 		}
 		@Field("", T(ctx, "tokens.perms")) {
 			@SwitchGroup() {
-				@PermSwitchID(dlgID+"-push", "push", "on", T(ctx, "tokens.push"), tokenPerm(t, "push"))
-				@PermSwitchID(dlgID+"-pull", "pull", "on", T(ctx, "tokens.pull"), tokenPerm(t, "pull"))
-				@PermSwitchID(dlgID+"-manage", "manage", "on", T(ctx, "tokens.manage"), tokenPerm(t, "manage"))
+				@PermSwitchID(dlgID+"-push", store.PermPush, "on", T(ctx, "tokens.push"), tokenPerm(t, store.PermPush))
+				@PermSwitchID(dlgID+"-pull", store.PermPull, "on", T(ctx, "tokens.pull"), tokenPerm(t, store.PermPull))
+				@PermSwitchID(dlgID+"-manage", store.PermManage, "on", T(ctx, "tokens.manage"), tokenPerm(t, store.PermManage))
 			}
 		}
 		@ExpiryField(dlgID, t)

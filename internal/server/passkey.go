@@ -12,7 +12,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
-
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
 	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
@@ -66,7 +66,7 @@ func (s *Server) loadAllPasskeys() (passkeyUser, error) {
 	if err != nil {
 		return passkeyUser{}, err
 	}
-	pu := passkeyUser{id: []byte("xilo-admin"), name: "xilo"}
+	pu := passkeyUser{id: []byte("xilo-admin"), name: appName}
 	pu.fillCreds(rows)
 	return pu, nil
 }
@@ -81,7 +81,7 @@ func newWebAuthn(cfg *config.Config) func() (*webauthn.WebAuthn, error) {
 			rpID = rpID[:i] // RP ID is a domain — no port
 		}
 		return webauthn.New(&webauthn.Config{
-			RPDisplayName: "xilo",
+			RPDisplayName: appName,
 			RPID:          rpID,
 			RPOrigins:     []string{strings.TrimSuffix(cfg.BaseURL, "/")},
 			// A passkey replaces username+password, so it must itself be strong:
@@ -134,11 +134,11 @@ func (c *ceremonies) take(challenge string, userID int64, now time.Time) (*webau
 const anyUser = 0
 
 func (s *Server) registerPasskeyRoutes(mux router) {
-	mux.HandleFunc("POST /admin/passkeys/register/begin", s.handlePasskeyRegisterBegin)
-	mux.HandleFunc("POST /admin/passkeys/register/finish", s.handlePasskeyRegisterFinish)
-	mux.HandleFunc("POST /admin/passkeys/{id}/delete", s.handlePasskeyDelete)
-	mux.HandleFunc("POST /admin/login/passkey/begin", s.handlePasskeyLoginBegin)
-	mux.HandleFunc("POST /admin/login/passkey/finish", s.handlePasskeyLoginFinish)
+	mux.HandleFunc(onPost+views.RoutePasskeyRegisterBegin, s.handlePasskeyRegisterBegin)
+	mux.HandleFunc(onPost+views.RoutePasskeyRegisterFinish, s.handlePasskeyRegisterFinish)
+	mux.HandleFunc(onPost+views.RoutePasskeyDelete, s.handlePasskeyDelete)
+	mux.HandleFunc(onPost+views.RoutePasskeyLoginBegin, s.handlePasskeyLoginBegin)
+	mux.HandleFunc(onPost+views.RoutePasskeyLoginFinish, s.handlePasskeyLoginFinish)
 }
 
 // passkeyName is the default label for a new credential.
@@ -151,7 +151,7 @@ func (s *Server) passkeyName(u *store.User) string {
 }
 
 func jsonOut(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(api.HeaderContentType, api.MediaJSON)
 	json.NewEncoder(w).Encode(v)
 }
 
@@ -241,7 +241,7 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		s.accountFlash(w, r, stepUpMsg(r.Context(), err))
 		return
 	}
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, _ := strconv.ParseInt(r.PathValue(api.ParamID), 10, 64)
 	if err := s.db.DeletePasskey(u.ID, id); err != nil {
 		uiError(w, r, err)
 		return

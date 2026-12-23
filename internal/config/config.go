@@ -453,8 +453,40 @@ func unknownSettings(data []byte) []string {
 	return nil
 }
 
-// EnvDataDir names the variable that overrides data_dir.
-const EnvDataDir = "XILO_DATA_DIR"
+// Values of the settings that take one of a few words.
+const (
+	BackendLocal = "local"
+	BackendS3    = "s3"
+
+	LoggingFull  = "full"
+	LoggingQuiet = "quiet"
+
+	DurabilityNormal = "normal"
+	DurabilityFull   = "full"
+)
+
+// Environment variables that override the file.
+const (
+	EnvListen        = "XILO_LISTEN"
+	EnvBaseURL       = "XILO_BASE_URL"
+	EnvDataDir       = "XILO_DATA_DIR"
+	EnvAdminPassword = "XILO_ADMIN_PASSWORD"
+	EnvSalt          = "XILO_SALT"
+	EnvDatabaseURL   = "XILO_DATABASE_URL"
+	EnvSMTPPassword  = "XILO_SMTP_PASSWORD"
+	EnvS3Endpoint    = "XILO_S3_ENDPOINT"
+	EnvS3Bucket      = "XILO_S3_BUCKET"
+	EnvS3Region      = "XILO_S3_REGION"
+	EnvS3Insecure    = "XILO_S3_INSECURE"
+	EnvS3AccessKey   = "XILO_S3_ACCESS_KEY"
+	EnvS3SecretKey   = "XILO_S3_SECRET_KEY"
+
+	// The credentials of a backend under storages: envStoragePrefix, its name,
+	// then the suffix.
+	envStoragePrefix     = "XILO_STORAGE_"
+	envStorageAccessKeys = "_S3_ACCESS_KEY"
+	envStorageSecretKeys = "_S3_SECRET_KEY"
+)
 
 // Load reads a YAML config file, applies defaults, then env overrides for
 // secrets. An empty path means there is no file: defaults and env still yield a
@@ -492,7 +524,7 @@ func (c *Config) applyDefaults() {
 		c.BaseURL = "http://localhost" + c.Listen
 	}
 	if c.Storage.Backend == "" {
-		c.Storage.Backend = "local"
+		c.Storage.Backend = BackendLocal
 	}
 	if c.Storage.Local.Root == "" {
 		c.Storage.Local.Root = filepath.Join(c.DataDir, "storage")
@@ -532,74 +564,74 @@ func (c *Config) applyDefaults() {
 	// data_dir would silently share one directory.
 	for name, s := range c.Storages {
 		if s.Backend == "" {
-			s.Backend = "local"
+			s.Backend = BackendLocal
 		}
-		if s.Backend == "local" && s.Local.Root == "" {
+		if s.Backend == BackendLocal && s.Local.Root == "" {
 			s.Local.Root = filepath.Join(c.DataDir, "storage-"+name)
 		}
 		c.Storages[name] = s
 	}
 	if c.Logging == "" {
-		c.Logging = "full"
+		c.Logging = LoggingFull
 	}
 	if c.Durability == "" {
-		c.Durability = "normal"
+		c.Durability = DurabilityNormal
 	}
 }
 
 func (c *Config) applyEnv() {
-	if v := os.Getenv("XILO_ADMIN_PASSWORD"); v != "" {
+	if v := os.Getenv(EnvAdminPassword); v != "" {
 		c.Admin.Password = v
 	}
-	if v := os.Getenv("XILO_S3_ACCESS_KEY"); v != "" {
+	if v := os.Getenv(EnvS3AccessKey); v != "" {
 		c.Storage.S3.AccessKey = v
 	}
-	if v := os.Getenv("XILO_S3_SECRET_KEY"); v != "" {
+	if v := os.Getenv(EnvS3SecretKey); v != "" {
 		c.Storage.S3.SecretKey = v
 	}
 	for name, st := range c.Storages {
-		prefix := "XILO_STORAGE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-		if v := os.Getenv(prefix + "_S3_ACCESS_KEY"); v != "" {
+		prefix := envStoragePrefix + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+		if v := os.Getenv(prefix + envStorageAccessKeys); v != "" {
 			st.S3.AccessKey = v
 		}
-		if v := os.Getenv(prefix + "_S3_SECRET_KEY"); v != "" {
+		if v := os.Getenv(prefix + envStorageSecretKeys); v != "" {
 			st.S3.SecretKey = v
 		}
 		c.Storages[name] = st
 	}
-	if v := os.Getenv("XILO_S3_ENDPOINT"); v != "" {
+	if v := os.Getenv(EnvS3Endpoint); v != "" {
 		c.Storage.S3.Endpoint = v
 	}
-	if v := os.Getenv("XILO_S3_BUCKET"); v != "" {
+	if v := os.Getenv(EnvS3Bucket); v != "" {
 		c.Storage.S3.Bucket = v
 		// A bucket from the environment means "use S3" — unless the config
 		// file explicitly chose a backend.
 		if c.Storage.Backend == "" {
-			c.Storage.Backend = "s3"
+			c.Storage.Backend = BackendS3
 		}
 	}
-	if v := os.Getenv("XILO_S3_REGION"); v != "" {
+	if v := os.Getenv(EnvS3Region); v != "" {
 		c.Storage.S3.Region = v
 	}
-	if v := os.Getenv("XILO_S3_INSECURE"); v == "true" || v == "1" {
+	if v := os.Getenv(EnvS3Insecure); v == "true" || v == "1" {
 		c.Storage.S3.Insecure = true
 	}
-	if v := os.Getenv("XILO_LISTEN"); v != "" {
+	if v := os.Getenv(EnvListen); v != "" {
 		c.Listen = v
 	}
-	if v := os.Getenv("XILO_BASE_URL"); v != "" {
+	if v := os.Getenv(EnvBaseURL); v != "" {
 		c.BaseURL = v
 	}
 	if v := os.Getenv(EnvDataDir); v != "" {
 		c.DataDir = v
 	}
-	if v := os.Getenv("XILO_DATABASE_URL"); v != "" {
+	if v := os.Getenv(EnvDatabaseURL); v != "" {
 		c.Database.URL = v
 	}
-	if v := os.Getenv("XILO_SALT"); v != "" {
+	if v := os.Getenv(EnvSalt); v != "" {
 		c.Database.Salt = v
 	}
-	if v := os.Getenv("XILO_SMTP_PASSWORD"); v != "" {
+	if v := os.Getenv(EnvSMTPPassword); v != "" {
 		c.SMTP.Password = v
 	}
 }
@@ -650,7 +682,7 @@ func (c *Config) validate() error {
 		c.proxyPrefixes = append(c.proxyPrefixes, p)
 	}
 	switch c.Storage.Backend {
-	case "local", "s3":
+	case BackendLocal, BackendS3:
 	default:
 		return fmt.Errorf("storage.backend %q invalid (want local|s3)", c.Storage.Backend)
 	}
@@ -662,7 +694,7 @@ func (c *Config) validate() error {
 			return fmt.Errorf("storages: invalid backend name %q", name)
 		}
 		switch s.Backend {
-		case "local", "s3":
+		case BackendLocal, BackendS3:
 		default:
 			return fmt.Errorf("storages.%s.backend %q invalid (want local|s3)", name, s.Backend)
 		}
@@ -671,12 +703,12 @@ func (c *Config) validate() error {
 		return fmt.Errorf("default_storage %q is not a configured storage", c.DefaultStorage)
 	}
 	switch c.Logging {
-	case "full", "quiet":
+	case LoggingFull, LoggingQuiet:
 	default:
 		return fmt.Errorf("logging %q invalid (want full|quiet)", c.Logging)
 	}
 	switch c.Durability {
-	case "normal", "full":
+	case DurabilityNormal, DurabilityFull:
 	default:
 		return fmt.Errorf("durability %q invalid (want normal|full)", c.Durability)
 	}

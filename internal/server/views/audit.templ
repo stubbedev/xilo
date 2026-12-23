@@ -31,7 +31,7 @@ templ AuditPage(d AuditData) {
 		@PageHeader(T(ctx, "audit.title"), T(ctx, "audit.subtitle")) {
 			// An empty, unfiltered log has nothing to search.
 			if len(d.Entries) > 0 || d.filtered() {
-				@SearchInput(d.Sort.With("q", ""), "q", d.Query, T(ctx, "audit.search"), "#audit-results")
+				@SearchInput(d.Sort.With(FieldQuery, ""), FieldQuery, d.Query, T(ctx, "audit.search"), TargetAudit)
 			}
 		}
 		@StatRow() {
@@ -47,10 +47,10 @@ templ AuditPage(d AuditData) {
 // auditResults is the swap target for live activity search; the filter chips
 // live inside it so their active state follows every swap.
 templ auditResults(d AuditData) {
-	<div id="audit-results" hx-target="#audit-results" hx-select="#audit-results" hx-swap="outerHTML show:none">
+	<div id={ TargetAudit[1:] } hx-target={ TargetAudit } hx-select={ TargetAudit } hx-swap="outerHTML show:none">
 		<div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-			@auditChips(d, "method", T(ctx, "audit.method"), d.Method, d.Methods)
-			@auditChips(d, "status", T(ctx, "audit.status"), d.Status, d.Classes)
+			@auditChips(d, FieldMethod, T(ctx, "audit.method"), d.Method, d.Methods)
+			@auditChips(d, FieldStatus, T(ctx, "audit.status"), d.Status, d.Classes)
 		</div>
 		if len(d.Entries) == 0 {
 			if d.filtered() {
@@ -63,10 +63,10 @@ templ auditResults(d AuditData) {
 				@table.Table(table.Props{Class: "table-fixed"}) {
 					@table.Header() {
 						@table.Row() {
-							@SortHead(d.Sort, "time", T(ctx, "audit.time"), "w-40")
-							@SortHead(d.Sort, "actor", T(ctx, "audit.actor"), "w-44")
-							@SortHead(d.Sort, "path", T(ctx, "audit.action"), "")
-							@SortHead(d.Sort, "status", T(ctx, "audit.status"), "w-28")
+							@SortHead(d.Sort, store.SortByTime, T(ctx, "audit.time"), "w-40")
+							@SortHead(d.Sort, store.SortByActor, T(ctx, "audit.actor"), "w-44")
+							@SortHead(d.Sort, store.SortByPath, T(ctx, "audit.action"), "")
+							@SortHead(d.Sort, store.SortByStatus, T(ctx, "audit.status"), "w-28")
 						}
 					}
 					@table.Body() {
@@ -138,8 +138,13 @@ templ auditChips(d AuditData, param, label, active string, values []string) {
 
 templ auditChip(d AuditData, param, value, label string, on bool) {
 	{{ href := d.Sort.With(param, value) }}
-	{{ v := idSlug(value); if v == "" { v = "all" } }}
-	@button.Button(button.Props{ID: swapFocusID("#audit-results", "chip-"+param+"-"+v), Href: href, Size: button.SizeSm, Variant: chipVariant(on), Class: "h-7 px-2 font-mono text-xs", Attributes: hxSwapAttrs(href, "#audit-results")}) {
+	{{
+		v := idSlug(value)
+		if v == "" {
+			v = "all"
+		}
+	}}
+	@button.Button(button.Props{ID: swapFocusID(TargetAudit, "chip-"+param+"-"+v), Href: href, Size: button.SizeSm, Variant: chipVariant(on), Class: "h-7 px-2 font-mono text-xs", Attributes: hxSwapAttrs(href, TargetAudit)}) {
 		{ label }
 	}
 }

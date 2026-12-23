@@ -6,6 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/server/views"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // Minting from the cache page must take its scope from the page, not from the
@@ -14,11 +18,11 @@ import (
 func TestCacheTokenIgnoresViewingContext(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, nil)
 	bootstrapAdmin(t, db)
-	acme, err := db.EnsureAccount("acme", "org")
+	acme, err := db.EnsureAccount("acme", store.KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := db.EnsureAccount("other", "org")
+	other, err := db.EnsureAccount("other", store.KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,14 +32,14 @@ func TestCacheTokenIgnoresViewingContext(t *testing.T) {
 	c := adminClient(t, ts)
 
 	// Point the viewing context at the *wrong* account.
-	resp, err := c.PostForm(ts.URL+"/admin/context", url.Values{"ctx": {"other"}})
+	resp, err := c.PostForm(ts.URL+views.RouteContext, url.Values{views.FieldContext: {"other"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 
-	resp, err = c.PostForm(ts.URL+"/admin/cache/acme/web/tokens",
-		url.Values{"name": {"ci"}, "push": {"on"}, "manage": {"on"}, "permanent": {"on"}})
+	resp, err = c.PostForm(ts.URL+api.Link(views.RouteCacheTokens, "acme", "web"),
+		url.Values{views.FieldName: {"ci"}, "push": {"on"}, "manage": {"on"}, views.FieldPermanent: {"on"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +57,7 @@ func TestCacheTokenIgnoresViewingContext(t *testing.T) {
 		t.Fatalf("scope = %v", tok.Caches)
 	}
 	// "manage" is one switch standing for the three enforced perms.
-	for _, p := range []string{"push", "create", "configure", "destroy"} {
+	for _, p := range []string{store.PermPush, store.PermCreate, store.PermConfigure, store.PermDestroy} {
 		if !slices.Contains(tok.Perms, p) {
 			t.Fatalf("perms = %v, missing %s", tok.Perms, p)
 		}
@@ -74,23 +78,23 @@ func TestCacheTokenIgnoresViewingContext(t *testing.T) {
 func TestCacheTokenRequiresManageRights(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, nil)
 	bootstrapAdmin(t, db)
-	acme, err := db.EnsureAccount("acme", "org")
+	acme, err := db.EnsureAccount("acme", store.KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateCache("acme", "web", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	plain, err := db.CreateUser("plain", "", passHash(t, "plainpass123"), "user")
+	plain, err := db.CreateUser("plain", "", passHash(t, "plainpass123"), store.RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetMember(acme.ID, plain.ID, "user"); err != nil {
+	if err := db.SetMember(acme.ID, plain.ID, store.RoleUser); err != nil {
 		t.Fatal(err)
 	}
 
 	pc := loginAs(t, ts, "plain", "plainpass123")
-	resp, err := pc.PostForm(ts.URL+"/admin/cache/acme/web/tokens", url.Values{"name": {"sneaky"}, "push": {"on"}})
+	resp, err := pc.PostForm(ts.URL+api.Link(views.RouteCacheTokens, "acme", "web"), url.Values{views.FieldName: {"sneaky"}, "push": {"on"}})
 	if err != nil {
 		t.Fatal(err)
 	}

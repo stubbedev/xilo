@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/templui/templui/components/button"
 	"github.com/templui/templui/components/dialog"
 	"github.com/templui/templui/components/input"
@@ -43,7 +44,7 @@ templ OrgsPage(d OrgsData) {
 								@table.Cell() {
 									<div class="flex min-w-0 items-center gap-2">
 										@Icon("building-2")
-										<a href={ templ.SafeURL("/admin/org/" + info.Account.Slug) } class="font-medium hover:underline">{ info.Account.Slug }</a>
+										<a href={ templ.SafeURL(api.Link(RouteOrg, info.Account.Slug)) } class="font-medium hover:underline">{ info.Account.Slug }</a>
 										@Meta() {
 											{ UsagePhrase(ctx, info) }
 										}
@@ -54,7 +55,7 @@ templ OrgsPage(d OrgsData) {
 										@RowActions() {
 											@ConfirmForm(Confirm{
 												ID:             "org-" + info.Account.Slug,
-												Action:         "/admin/org/" + info.Account.Slug + "/delete",
+												Action:         api.Link(RouteOrgDelete, info.Account.Slug),
 												Title:          T(ctx, "org.deletetitle"),
 												Message:        Tf(ctx, "org.deletemsg", info.Account.Slug),
 												ConfirmLabel:   T(ctx, "action.delete"),
@@ -88,7 +89,7 @@ templ newOrgDialog(action string) {
 		@DialogBox(T(ctx, "org.new"), T(ctx, "org.newhint"), false) {
 			<form method="post" action={ templ.SafeURL(action) } class="mt-2 space-y-4">
 				@Field("org-name", T(ctx, "org.name")) {
-					@input.Input(input.Props{ID: "org-name", Name: "name", Placeholder: T(ctx, "ph.orgname"), Required: true, Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "off"}})
+					@input.Input(input.Props{ID: "org-name", Name: FieldName, Placeholder: T(ctx, "ph.orgname"), Required: true, Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "off"}})
 				}
 				@DialogFooter("dlg-org-new", "plus", T(ctx, "action.create"))
 			</form>

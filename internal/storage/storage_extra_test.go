@@ -19,7 +19,7 @@ import (
 	"testing/iotest"
 
 	"github.com/aws/smithy-go"
-
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/config"
 )
 
@@ -189,7 +189,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		res.WriteString(`</DeleteResult>`)
-		w.Header().Set("Content-Type", "application/xml")
+		w.Header().Set(api.HeaderContentType, "application/xml")
 		io.WriteString(w, res.String())
 	case http.MethodPut:
 		b, _ := io.ReadAll(r.Body)
@@ -197,7 +197,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		b, ok := f.objs[key]
 		if !ok {
-			w.Header().Set("Content-Type", "application/xml")
+			w.Header().Set(api.HeaderContentType, "application/xml")
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `<?xml version="1.0"?><Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
 			return

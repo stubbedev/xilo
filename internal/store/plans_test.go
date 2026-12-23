@@ -66,7 +66,7 @@ func TestDeletePlanInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := db.EnsureAccount("acme", "org")
+	a, err := db.EnsureAccount("acme", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestDeletePlanInUse(t *testing.T) {
 
 func TestAccountPlanResolution(t *testing.T) {
 	db := openTest(t)
-	a, err := db.EnsureAccount("acme", "org")
+	a, err := db.EnsureAccount("acme", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestAccountLogicalBytesAndEgress(t *testing.T) {
 
 	// Register a chunk + path so nar_size is summed.
 	h := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if err := db.PutChunk("default", "h1", 100, 50, "k1", 1); err != nil {
+	if err := db.PutChunk(DefaultStorage, "h1", 100, 50, "k1", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PutPath(c.ID, h, &Path{
@@ -158,25 +158,25 @@ func TestSettings(t *testing.T) {
 	if v := db.Setting("nope"); v != "" {
 		t.Fatalf("unset setting = %q", v)
 	}
-	if !db.SettingBool("allow_registrations", true) {
+	if !db.SettingBool(SettingRegistrations, true) {
 		t.Fatal("default true not honored")
 	}
-	if db.SettingBool("allow_registrations", false) {
+	if db.SettingBool(SettingRegistrations, false) {
 		t.Fatal("default false not honored")
 	}
-	if err := db.SetSetting("allow_registrations", "1"); err != nil {
+	if err := db.SetSetting(SettingRegistrations, "1"); err != nil {
 		t.Fatal(err)
 	}
-	if !db.SettingBool("allow_registrations", false) {
+	if !db.SettingBool(SettingRegistrations, false) {
 		t.Fatal("stored 1 should read true")
 	}
-	if err := db.SetSetting("allow_registrations", "0"); err != nil {
+	if err := db.SetSetting(SettingRegistrations, "0"); err != nil {
 		t.Fatal(err)
 	}
-	if db.SettingBool("allow_registrations", true) {
+	if db.SettingBool(SettingRegistrations, true) {
 		t.Fatal("stored 0 should read false")
 	}
-	if v := db.Setting("allow_registrations"); v != "0" {
+	if v := db.Setting(SettingRegistrations); v != "0" {
 		t.Fatalf("Setting = %q want 0", v)
 	}
 }
@@ -188,7 +188,7 @@ func TestUserStatusEmailAndLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignUp: %v", err)
 	}
-	if got, _ := db.GetUser(u.ID); got.Status != "pending" {
+	if got, _ := db.GetUser(u.ID); got.Status != StatusPending {
 		t.Fatalf("status = %q want pending", got.Status)
 	}
 
@@ -203,10 +203,10 @@ func TestUserStatusEmailAndLogin(t *testing.T) {
 		t.Fatalf("missing email login = %v want ErrNotFound", err)
 	}
 
-	if err := db.SetUserStatus(u.ID, "active"); err != nil {
+	if err := db.SetUserStatus(u.ID, StatusActive); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := db.GetUser(u.ID); got.Status != "active" {
+	if got, _ := db.GetUser(u.ID); got.Status != StatusActive {
 		t.Fatalf("status not flipped: %q", got.Status)
 	}
 
@@ -234,7 +234,7 @@ func TestUserStatusEmailAndLogin(t *testing.T) {
 func TestAuthorizeAdminAndNS(t *testing.T) {
 	db := openTest(t)
 	now := int64(1000)
-	org, err := db.EnsureAccount("team", "org")
+	org, err := db.EnsureAccount("team", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,41 +244,41 @@ func TestAuthorizeAdminAndNS(t *testing.T) {
 
 	// Admin-only token: passes AuthorizeAdmin and (via admin) AuthorizeNS,
 	// but grants no pull/push.
-	adminSec, _, err := db.CreateToken(0, "adm", nil, []string{"admin"}, 0)
+	adminSec, _, err := db.CreateToken(0, "adm", nil, []string{PermAdmin}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !db.AuthorizeAdmin(adminSec, now) {
 		t.Fatal("admin token should AuthorizeAdmin")
 	}
-	if !db.AuthorizeNS(adminSec, "team", "cache", "configure", now) {
+	if !db.AuthorizeNS(adminSec, "team", "cache", PermConfigure, now) {
 		t.Fatal("admin token should pass AuthorizeNS")
 	}
-	if db.Authorize(adminSec, "team", "cache", "pull", now) {
+	if db.Authorize(adminSec, "team", "cache", PermPull, now) {
 		t.Fatal("admin token must not grant pull")
 	}
 
 	// Scoped management token: configure on its own cache only.
-	nsSec, _, err := db.CreateToken(org.ID, "cfg", []string{"cache"}, []string{"configure"}, 0)
+	nsSec, _, err := db.CreateToken(org.ID, "cfg", []string{"cache"}, []string{PermConfigure}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if db.AuthorizeAdmin(nsSec, now) {
 		t.Fatal("scoped token must not AuthorizeAdmin")
 	}
-	if !db.AuthorizeNS(nsSec, "team", "cache", "configure", now) {
+	if !db.AuthorizeNS(nsSec, "team", "cache", PermConfigure, now) {
 		t.Fatal("scoped token should manage its own cache")
 	}
-	if db.AuthorizeNS(nsSec, "team", "cache", "destroy", now) {
+	if db.AuthorizeNS(nsSec, "team", "cache", PermDestroy, now) {
 		t.Fatal("scoped token lacks destroy perm")
 	}
-	if db.AuthorizeNS(nsSec, "default", "cache", "configure", now) {
+	if db.AuthorizeNS(nsSec, "default", "cache", PermConfigure, now) {
 		t.Fatal("scoped token must not cross accounts")
 	}
 	if db.AuthorizeAdmin("garbage-secret", now) {
 		t.Fatal("unknown secret must not AuthorizeAdmin")
 	}
-	if db.AuthorizeNS("garbage-secret", "team", "cache", "configure", now) {
+	if db.AuthorizeNS("garbage-secret", "team", "cache", PermConfigure, now) {
 		t.Fatal("unknown secret must not AuthorizeNS")
 	}
 }

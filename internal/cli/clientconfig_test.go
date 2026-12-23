@@ -33,7 +33,7 @@ func authRecorder(t *testing.T) (*httptest.Server, func() []string) {
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		if a := r.Header.Get("Authorization"); a != "" {
+		if a := r.Header.Get(api.HeaderAuthorization); a != "" {
 			seen = append(seen, a)
 		}
 		mu.Unlock()
@@ -110,13 +110,13 @@ func TestResolveServerBindsTokenToItsServer(t *testing.T) {
 	check("token-less profile", "", "", "")
 	profileFlag = ""
 
-	t.Setenv("XILO_URL", "https://evil.example")
+	t.Setenv(envURL, "https://evil.example")
 	check("foreign XILO_URL", "", "", "")
 
 	// An explicit token is the caller's choice and still goes where it is told.
 	check("--token", "", "flagtok", "flagtok")
-	t.Setenv("XILO_TOKEN", "envtok")
-	check("XILO_TOKEN", "", "", "envtok")
+	t.Setenv(envToken, "envtok")
+	check(envToken, "", "", "envtok")
 }
 
 // `xilo use --url <other server>` must not send the saved token to that

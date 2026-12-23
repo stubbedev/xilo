@@ -68,7 +68,7 @@ func useCmd() *cobra.Command {
 					name = cc.Default
 				}
 				if name == "" {
-					name = "default"
+					name = defaultProfile
 				}
 				if cc.Servers == nil {
 					cc.Servers = map[string]serverProfile{}
@@ -103,12 +103,12 @@ func useCmd() *cobra.Command {
 var cacheConfigTimeout = 30 * time.Second
 
 func fetchCacheConfig(ctx context.Context, url, cache, token string) (*api.ConfigResp, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(url, "/")+"/c/"+cache+"/api/config", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api.CacheLink(url, cache, api.RoutePushConfig), nil)
 	if err != nil {
 		return nil, err
 	}
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	}
 	resp, err := (&http.Client{Timeout: cacheConfigTimeout}).Do(req)
 	if err != nil {

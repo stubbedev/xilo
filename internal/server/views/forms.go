@@ -136,7 +136,7 @@ func tokenName(t *store.Token) string {
 // new tokens.
 func tokenPerm(t *store.Token, perm string) bool {
 	if t == nil {
-		return perm == "pull"
+		return perm == store.PermPull
 	}
 	return hasPerm(*t, perm)
 }

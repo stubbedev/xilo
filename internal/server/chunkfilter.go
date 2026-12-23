@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/bloom"
 )
 
@@ -48,13 +49,13 @@ func (s *Server) handleChunkFilter(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "max-age=600")
-	if r.Header.Get("If-None-Match") == etag {
+	w.Header().Set(api.HeaderETag, etag)
+	w.Header().Set(api.HeaderCacheControl, "max-age=600")
+	if r.Header.Get(api.HeaderIfNoneMatch) == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set(api.HeaderContentType, api.MediaBytes)
 	w.Write(body)
 }
 

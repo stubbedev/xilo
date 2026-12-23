@@ -76,8 +76,8 @@ func fakeNixInfo(t *testing.T, infos []pathInfo) {
 		[]byte("#!/bin/sh\necho 'nix-store must not be called' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(dir, "state"))
-	t.Setenv("XILO_EXTERNAL_DUMP", "")
+	t.Setenv(EnvCacheDir, filepath.Join(dir, "state"))
+	t.Setenv(EnvExternalDump, "")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
@@ -181,8 +181,8 @@ func TestPushFallsBackToNixWhenHashDisagrees(t *testing.T) {
 	write("nix", `exec cat "`+filepath.Join(dir, "pathinfo.json")+`"`)
 	write("nix-store", `echo dumped >> "`+filepath.Join(dir, "dumps")+`"
 exec cat "`+narFile+`"`)
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(dir, "state"))
-	t.Setenv("XILO_EXTERNAL_DUMP", "")
+	t.Setenv(EnvCacheDir, filepath.Join(dir, "state"))
+	t.Setenv(EnvExternalDump, "")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	f := newFakeServer(t, baseCfg())
@@ -232,9 +232,9 @@ func TestExternalDumpEnvForcesNixStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(dir, "state"))
+	t.Setenv(EnvCacheDir, filepath.Join(dir, "state"))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("XILO_EXTERNAL_DUMP", "1")
+	t.Setenv(EnvExternalDump, "1")
 
 	f := newFakeServer(t, baseCfg())
 	if err := newTestClient(f, "", 0).Push(context.Background(), []string{path}); err != nil {
@@ -265,8 +265,8 @@ func TestPushRealStorePathAgainstRealServer(t *testing.T) {
 	if _, err := db.CreateCache("default", "one", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(t.TempDir(), "state"))
-	t.Setenv("XILO_EXTERNAL_DUMP", "")
+	t.Setenv(EnvCacheDir, filepath.Join(t.TempDir(), "state"))
+	t.Setenv(EnvExternalDump, "")
 
 	c := NewClient(ts.URL, "default/one", "", 0)
 	c.Quiet = true

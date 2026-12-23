@@ -90,7 +90,7 @@ func storeHash(i int) string { return fmt.Sprintf("%032d", i) }
 func (f *fixture) addPath(t *testing.T, i int, csize int64, accessedOffset int64) {
 	t.Helper()
 	h := fmt.Sprintf("chunk%d", i)
-	if err := f.db.PutChunk("default", h, csize, csize, storage.ChunkKey(h), 1); err != nil {
+	if err := f.db.PutChunk(store.DefaultStorage, h, csize, csize, storage.ChunkKey(h), 1); err != nil {
 		t.Fatal(err)
 	}
 	p := &store.Path{StorePath: "/nix/store/" + storeHash(i) + "-p", NarHash: "sha256:h", NarSize: uint64(csize), Chunks: []string{h}}
@@ -158,7 +158,7 @@ func TestRunEvictsLeastRecentlyPulledUntilTheCacheFitsItsCap(t *testing.T) {
 	}
 	f.configure(t, 0, 250)
 
-	res := sweepAt(t, f, map[string]storage.Storage{"default": newMem()}, Sweep{}, f.t0+100)
+	res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()}, Sweep{}, f.t0+100)
 	if res.Evicted != 2 {
 		t.Fatalf("evicted %d, want 2", res.Evicted)
 	}
@@ -180,7 +180,7 @@ func TestRunEvictsPathsPastTheirCacheRetention(t *testing.T) {
 	f.addPath(t, 1, 10, 3000)
 	f.configure(t, 3600, 0)
 
-	res := sweepAt(t, f, map[string]storage.Storage{"default": newMem()}, Sweep{}, f.t0+4000)
+	res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()}, Sweep{}, f.t0+4000)
 	if res.Evicted != 1 || !equal(f.present(t), 1) {
 		t.Fatalf("evicted %d, present %v; want only the path past retention gone", res.Evicted, f.present(t))
 	}
@@ -192,11 +192,11 @@ func TestRunEvictsPathsPastTheGlobalRetentionAndOlderThan(t *testing.T) {
 	f.addPath(t, 1, 10, 500)
 	f.addPath(t, 2, 10, 900)
 
-	sweepAt(t, f, map[string]storage.Storage{"default": newMem()}, Sweep{Policy: config.GCPolicy{Retention: 800 * time.Second}}, f.t0+1000)
+	sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()}, Sweep{Policy: config.GCPolicy{Retention: 800 * time.Second}}, f.t0+1000)
 	if got := f.present(t); !equal(got, 1, 2) {
 		t.Fatalf("after global retention: present %v", got)
 	}
-	sweepAt(t, f, map[string]storage.Storage{"default": newMem()}, Sweep{OlderThan: 200 * time.Second}, f.t0+1000)
+	sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()}, Sweep{OlderThan: 200 * time.Second}, f.t0+1000)
 	if got := f.present(t); !equal(got, 2) {
 		t.Fatalf("after --older-than: present %v", got)
 	}
@@ -207,7 +207,7 @@ func TestRunEnforcesTheInstanceCap(t *testing.T) {
 	for i := range 3 {
 		f.addPath(t, i, 100, int64(i))
 	}
-	res := sweepAt(t, f, map[string]storage.Storage{"default": newMem()}, Sweep{ConfiguredCap: 150}, f.t0+10)
+	res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()}, Sweep{ConfiguredCap: 150}, f.t0+10)
 	if res.Evicted != 2 || !equal(f.present(t), 2) {
 		t.Fatalf("evicted %d, present %v; want only the newest left", res.Evicted, f.present(t))
 	}
@@ -215,7 +215,7 @@ func TestRunEnforcesTheInstanceCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.addPath(t, 3, 100, 20)
-	if res := sweepAt(t, f, map[string]storage.Storage{"default": newMem()}, Sweep{ConfiguredCap: 150}, f.t0+30); res.Evicted != 0 {
+	if res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()}, Sweep{ConfiguredCap: 150}, f.t0+30); res.Evicted != 0 {
 		t.Fatalf("instance rule above usage still evicted %d", res.Evicted)
 	}
 }
@@ -226,7 +226,7 @@ func TestRunWithinEveryLimitLosesNothing(t *testing.T) {
 		f.addPath(t, i, 100, int64(i))
 	}
 	f.configure(t, 3600, 1000)
-	res := sweepAt(t, f, map[string]storage.Storage{"default": newMem()},
+	res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: newMem()},
 		Sweep{Policy: config.GCPolicy{Retention: time.Hour}, ConfiguredCap: 1000}, f.t0+10)
 	if res.Evicted != 0 || !equal(f.present(t), 0, 1, 2) {
 		t.Fatalf("evicted %d, present %v; want nothing evicted", res.Evicted, f.present(t))
@@ -247,7 +247,7 @@ func TestRunEvictsUntilTheFreeSpaceFloorIsMet(t *testing.T) {
 		mem.blobs[storage.ChunkKey(fmt.Sprintf("chunk%d", i))] = []byte{1}
 	}
 	st := spaceStorage{memStorage: mem, space: storage.Space{Total: 10000, Free: 850}}
-	res := sweepAt(t, f, map[string]storage.Storage{"default": st}, Sweep{Policy: config.GCPolicy{MinFree: floor}}, f.t0+10)
+	res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: st}, Sweep{Policy: config.GCPolicy{MinFree: floor}}, f.t0+10)
 	if res.Evicted != 2 || !equal(f.present(t), 2, 3) {
 		t.Fatalf("evicted %d, present %v; want the two least recently pulled gone to free 150 bytes", res.Evicted, f.present(t))
 	}
@@ -266,7 +266,7 @@ func TestRunAboveTheFreeSpaceFloorEvictsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := spaceStorage{memStorage: newMem(), space: storage.Space{Total: 10000, Free: 1000}}
-	if res := sweepAt(t, f, map[string]storage.Storage{"default": st}, Sweep{Policy: config.GCPolicy{MinFree: floor}}, f.t0+10); res.Evicted != 0 {
+	if res := sweepAt(t, f, map[string]storage.Storage{store.DefaultStorage: st}, Sweep{Policy: config.GCPolicy{MinFree: floor}}, f.t0+10); res.Evicted != 0 {
 		t.Fatalf("evicted %d above the floor", res.Evicted)
 	}
 }

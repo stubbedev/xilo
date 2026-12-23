@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
 )
 
@@ -24,7 +25,7 @@ func TestInstanceRules(t *testing.T) {
 
 	// A sysadmin sets a ceiling of 30 days on token life and 7 days of
 	// retention for new caches.
-	_, b := postFlash(t, c, ts.URL+"/admin/settings/rules", url.Values{
+	_, b := postFlash(t, c, ts.URL+views.RouteSettingsRules, url.Values{
 		"max_token_ttl_value":     {"30"},
 		"max_token_ttl_unit":      {"d"},
 		"default_retention_value": {"7"},
@@ -59,8 +60,8 @@ func TestInstanceRules(t *testing.T) {
 	}
 
 	// A cache created with no retention of its own inherits the rule.
-	resp, err := c.PostForm(ts.URL+"/admin/caches", url.Values{
-		"namespace": {"admin"}, "name": {"ruled"}, "priority": {"40"},
+	resp, err := c.PostForm(ts.URL+views.RouteCaches, url.Values{
+		views.FieldNamespace: {adminName}, views.FieldName: {"ruled"}, views.FieldPriority: {"40"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +76,7 @@ func TestInstanceRules(t *testing.T) {
 	}
 
 	// Clearing the fields removes the rules.
-	postFlash(t, c, ts.URL+"/admin/settings/rules", url.Values{})
+	postFlash(t, c, ts.URL+views.RouteSettingsRules, url.Values{})
 	if got := srv.capTokenExpiry(0); got != 0 {
 		t.Errorf("cleared ceiling still caps: %d", got)
 	}

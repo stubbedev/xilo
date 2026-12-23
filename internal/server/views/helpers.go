@@ -5,12 +5,14 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/narinfo"
 	"github.com/stubbedev/xilo/internal/store"
 	"github.com/templui/templui/components/alert"
@@ -20,12 +22,17 @@ import (
 	"github.com/templui/templui/components/toast"
 )
 
+const (
+	toneDanger  = "text-destructive"
+	toneWarning = "text-warning"
+)
+
 // capVariant grades a usage bar: success (fine), warning (≥75%), danger (≥95%).
 func capVariant(used, capacity int64) progress.Variant {
 	switch fillClass(used, capacity) {
-	case "over":
+	case fillOver:
 		return progress.VariantDanger
-	case "warn":
+	case fillWarn:
 		return progress.VariantWarning
 	default:
 		return progress.VariantSuccess
@@ -37,10 +44,10 @@ func capVariant(used, capacity int64) progress.Variant {
 // the quantity, only the urgency was missing.
 func capTone(used, capacity int64) string {
 	switch fillClass(used, capacity) {
-	case "over":
-		return "text-destructive"
-	case "warn":
-		return "text-warning"
+	case fillOver:
+		return toneDanger
+	case fillWarn:
+		return toneWarning
 	default:
 		return ""
 	}
@@ -51,9 +58,9 @@ func capTone(used, capacity int64) string {
 // "good" about a cache that is simply empty.
 func capBar(used, capacity int64) string {
 	switch fillClass(used, capacity) {
-	case "over":
+	case fillOver:
 		return "bg-destructive"
-	case "warn":
+	case fillWarn:
 		return "bg-warning"
 	default:
 		return "bg-foreground/60"
@@ -155,13 +162,13 @@ func healthTone(healthy bool) string {
 	if healthy {
 		return "text-success"
 	}
-	return "text-destructive"
+	return toneDanger
 }
 
 // failTone colors the failed-requests tile once there is anything to see.
 func failTone(failed int64) string {
 	if failed > 0 {
-		return "text-destructive"
+		return toneDanger
 	}
 	return ""
 }
@@ -170,9 +177,9 @@ func failTone(failed int64) string {
 // out in activities at a glance.
 func auditMethodVariant(method string) badge.Variant {
 	switch method {
-	case "DELETE":
+	case http.MethodDelete:
 		return badge.VariantDestructive
-	case "GET":
+	case http.MethodGet:
 		return badge.VariantOutline
 	default:
 		return badge.VariantSecondary
@@ -196,41 +203,41 @@ func auditStatusVariant(status int) badge.Variant {
 // superadmin, an unapproved sign-up shows as pending.
 func userRole(u store.User) string {
 	switch {
-	case u.Status == "pending":
-		return "pending"
+	case u.Status == store.StatusPending:
+		return store.StatusPending
 	case u.Superadmin():
-		return "superadmin"
+		return store.RoleSuperadmin
 	default:
-		return "user"
+		return store.RoleUser
 	}
 }
 
 // accountStatusIcon / accountStatusTone map an account's lifecycle state to
 // its glyph and color: paused is a warning, closed is a refusal.
 func accountStatusIcon(status string) string {
-	if status == "suspended" {
+	if status == store.StatusSuspended {
 		return "circle-slash"
 	}
 	return "circle-pause"
 }
 
 func accountStatusTone(status string) string {
-	if status == "suspended" {
-		return "text-destructive"
+	if status == store.StatusSuspended {
+		return toneDanger
 	}
-	return "text-warning"
+	return toneWarning
 }
 
 // roleIcon / roleTone map a role to its glyph and color.
 func roleIcon(role string) string {
 	switch role {
-	case "superadmin":
+	case store.RoleSuperadmin:
 		return "shield-check"
-	case "owner":
+	case store.RoleOwner:
 		return "crown"
-	case "admin":
+	case store.RoleAdmin:
 		return "shield"
-	case "pending":
+	case store.StatusPending:
 		return "clock"
 	default:
 		return "user"
@@ -239,9 +246,9 @@ func roleIcon(role string) string {
 
 func roleTone(role string) string {
 	switch role {
-	case "superadmin", "owner":
+	case store.RoleSuperadmin, store.RoleOwner:
 		return "text-primary"
-	case "pending":
+	case store.StatusPending:
 		return "text-muted-foreground"
 	default:
 		return ""
@@ -251,9 +258,9 @@ func roleTone(role string) string {
 // statusIcon / statusTone map a token status to its glyph and color.
 func statusIcon(status string) string {
 	switch status {
-	case "active":
+	case store.TokenActive:
 		return "circle-check"
-	case "revoked":
+	case store.TokenRevoked:
 		return "ban"
 	default:
 		return "clock"
@@ -262,10 +269,10 @@ func statusIcon(status string) string {
 
 func statusTone(status string) string {
 	switch status {
-	case "active":
+	case store.TokenActive:
 		return "text-success"
-	case "revoked":
-		return "text-destructive"
+	case store.TokenRevoked:
+		return toneDanger
 	default:
 		return "text-muted-foreground"
 	}
@@ -312,12 +319,12 @@ func hashTail(h string) string {
 
 // pathURL is the admin detail page for a store path in a cache.
 func pathURL(c store.Cache, storePath string) string {
-	return "/admin/cache/" + c.Ref() + "/path/" + narinfo.StoreHash(storePath)
+	return api.Link(RouteCachePath, c.Account, c.Name, narinfo.StoreHash(storePath))
 }
 
 // parseDate parses a yyyy-mm-dd query value; zero time when empty/invalid.
 func parseDate(s string) time.Time {
-	t, _ := time.ParseInLocation("2006-01-02", s, time.Local)
+	t, _ := time.ParseInLocation(time.DateOnly, s, time.Local)
 	return t
 }
 
@@ -325,11 +332,11 @@ func parseDate(s string) time.Time {
 func TokenStatus(t store.Token) string {
 	switch {
 	case t.Revoked:
-		return "revoked"
+		return store.TokenRevoked
 	case t.Expired(time.Now().Unix()):
-		return "expired"
+		return store.TokenExpired
 	default:
-		return "active"
+		return store.TokenActive
 	}
 }
 
@@ -338,7 +345,7 @@ func TokenExpiry(ctx context.Context, t store.Token) string {
 	if t.Expires == 0 {
 		return T(ctx, "tok.never")
 	}
-	return time.Unix(t.Expires, 0).Format("2006-01-02")
+	return time.Unix(t.Expires, 0).Format(time.DateOnly)
 }
 
 // TokenActive reports whether a token can still be revoked (not already dead).
@@ -350,7 +357,7 @@ func TokenActive(t store.Token) bool {
 // text handling verbatim, and the <pre> and copy button always match.
 
 func snippetNixConf(d CacheData) string {
-	return "extra-substituters = " + d.BaseURL + "/c/" + d.Cache.Ref() +
+	return "extra-substituters = " + api.CacheURL(d.BaseURL, d.Cache.Ref()) +
 		"\nextra-trusted-public-keys = " + d.Cache.PubKey
 }
 
@@ -372,7 +379,7 @@ func snippetNetrc(d CacheData) string {
 
 func snippetFlake(d CacheData) string {
 	return "nixConfig = {\n" +
-		"  extra-substituters = [ \"" + d.BaseURL + "/c/" + d.Cache.Ref() + "\" ];\n" +
+		"  extra-substituters = [ \"" + api.CacheURL(d.BaseURL, d.Cache.Ref()) + "\" ];\n" +
 		"  extra-trusted-public-keys = [ \"" + d.Cache.PubKey + "\" ];\n" +
 		"};"
 }
@@ -452,7 +459,7 @@ func Remaining(expires int64) int64 {
 // switch standing for the three per-cache management perms, so it is set only
 // when the token carries all of them.
 func hasPerm(t store.Token, perm string) bool {
-	if perm == "manage" {
+	if perm == store.PermManage {
 		for _, m := range store.ManagePerms {
 			if !slices.Contains(t.Perms, m) {
 				return false
@@ -474,8 +481,8 @@ func displayPerms(t store.Token) []string {
 		}
 		out = append(out, p)
 	}
-	if hasPerm(t, "manage") {
-		out = append(out, "manage")
+	if hasPerm(t, store.PermManage) {
+		out = append(out, store.PermManage)
 	}
 	return out
 }
@@ -485,7 +492,7 @@ func ariaSort(s SortCtx, key string) string {
 	if s.Key != key {
 		return "none"
 	}
-	if s.Dir == "asc" {
+	if s.Dir == store.SortAsc {
 		return "ascending"
 	}
 	return "descending"
@@ -507,7 +514,7 @@ func Ago(ctx context.Context, ts int64) string {
 	case d < 30*24*time.Hour:
 		return Tf(ctx, "time.dago", int64(d.Hours()/24))
 	default:
-		return time.Unix(ts, 0).Format("2006-01-02")
+		return time.Unix(ts, 0).Format(time.DateOnly)
 	}
 }
 
@@ -519,7 +526,7 @@ func stamp(ts int64) string {
 	if ts <= 0 {
 		return ""
 	}
-	return time.Unix(ts, 0).Format("2006-01-02 15:04:05")
+	return time.Unix(ts, 0).Format(time.DateTime)
 }
 
 // planLimits summarizes a plan's caps in one line.
@@ -574,9 +581,9 @@ var toastKinds = []toastKind{
 // create for the instance, everyone else for themselves.
 func orgCreateAction(isAdmin bool) string {
 	if isAdmin {
-		return "/admin/orgs"
+		return RouteOrgs
 	}
-	return "/admin/neworg"
+	return RouteNewOrg
 }
 
 // canDeleteOrg reports whether the viewer may delete this organization — the
@@ -586,7 +593,7 @@ func canDeleteOrg(d OrgsData, info OrgInfo) bool {
 		return true
 	}
 	for _, m := range info.Members {
-		if m.UserName == d.Nav.UserName && m.Role == "owner" {
+		if m.UserName == d.Nav.UserName && m.Role == store.RoleOwner {
 			return true
 		}
 	}

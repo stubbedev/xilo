@@ -49,7 +49,7 @@ func TestSingleWriterConcurrency(t *testing.T) {
 			defer wg.Done()
 			for i := range per {
 				h := fmt.Sprintf("chunk-%03d-%03d", g, i)
-				if err := db.PutChunk("default", h, 10, 5, "k/"+h, 1); err != nil {
+				if err := db.PutChunk(DefaultStorage, h, 10, 5, "k/"+h, 1); err != nil {
 					errc <- err
 				}
 			}
@@ -96,11 +96,11 @@ func TestWriterSurvivesPanic(t *testing.T) {
 
 func TestAuthorizeMatrix(t *testing.T) {
 	db := openTest(t)
-	scoped, _, _ := mustToken(t, db, "scoped", []string{"default/a"}, []string{"pull"}, 0)
-	pushonly, _, _ := mustToken(t, db, "pushonly", []string{"default/a"}, []string{"push"}, 0)
-	both, _, _ := mustToken(t, db, "both", []string{"default/b"}, []string{"push", "pull"}, 0)
-	expired, _, _ := mustToken(t, db, "expired", []string{"default/a"}, []string{"pull"}, 1) // expires at unix 1
-	revoked, rt, _ := mustToken(t, db, "revoked", []string{"default/a"}, []string{"pull"}, 0)
+	scoped, _, _ := mustToken(t, db, "scoped", []string{"default/a"}, []string{PermPull}, 0)
+	pushonly, _, _ := mustToken(t, db, "pushonly", []string{"default/a"}, []string{PermPush}, 0)
+	both, _, _ := mustToken(t, db, "both", []string{"default/b"}, []string{PermPush, PermPull}, 0)
+	expired, _, _ := mustToken(t, db, "expired", []string{"default/a"}, []string{PermPull}, 1) // expires at unix 1
+	revoked, rt, _ := mustToken(t, db, "revoked", []string{"default/a"}, []string{PermPull}, 0)
 	if err := db.RevokeToken(rt.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestMissingPathsAndChunksDedup(t *testing.T) {
 		}
 	}
 
-	db.PutChunk("default", "c1", 1, 1, "k", 1)
+	db.PutChunk(DefaultStorage, "c1", 1, 1, "k", 1)
 	mc, _ := db.MissingChunks(context.Background(), "default", []string{"c1", "c2", "c2"})
 	if len(mc) != 1 || mc[0] != "c2" {
 		t.Fatalf("MissingChunks=%v", mc)
@@ -215,9 +215,9 @@ func TestGCGraceAndMarkSweep(t *testing.T) {
 	ctx := context.Background()
 
 	// live chunk (referenced), old orphan, and a fresh orphan inside grace.
-	db.PutChunk("default", "live", 100, 50, storage.ChunkKey("live"), 100)
-	db.PutChunk("default", "oldorphan", 100, 40, storage.ChunkKey("oldorphan"), 100)
-	db.PutChunk("default", "neworphan", 100, 30, storage.ChunkKey("neworphan"), 10_000)
+	db.PutChunk(DefaultStorage, "live", 100, 50, storage.ChunkKey("live"), 100)
+	db.PutChunk(DefaultStorage, "oldorphan", 100, 40, storage.ChunkKey("oldorphan"), 100)
+	db.PutChunk(DefaultStorage, "neworphan", 100, 30, storage.ChunkKey("neworphan"), 10_000)
 	for _, h := range []string{"live", "oldorphan", "neworphan"} {
 		st.Put(ctx, storage.ChunkKey(h), strings.NewReader(h))
 	}
@@ -225,7 +225,7 @@ func TestGCGraceAndMarkSweep(t *testing.T) {
 	putPath(t, db, c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []string{"live"})
 
 	// graceCutoff = 5000: chunks created >= 5000 are protected (neworphan safe).
-	deleted, freed, err := db.GC(ctx, st, "default", 5000)
+	deleted, freed, err := db.GC(ctx, st, DefaultStorage, 5000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,9 +233,9 @@ func TestGCGraceAndMarkSweep(t *testing.T) {
 		t.Fatalf("GC deleted=%d freed=%d, want 1/40 (only oldorphan)", deleted, freed)
 	}
 	// live + neworphan survive
-	if !db.HasChunk("default", "live") || !db.HasChunk("default", "neworphan") || db.HasChunk("default", "oldorphan") {
+	if !db.HasChunk(DefaultStorage, "live") || !db.HasChunk(DefaultStorage, "neworphan") || db.HasChunk(DefaultStorage, "oldorphan") {
 		t.Fatalf("wrong chunks survived: live=%v new=%v old=%v",
-			db.HasChunk("default", "live"), db.HasChunk("default", "neworphan"), db.HasChunk("default", "oldorphan"))
+			db.HasChunk(DefaultStorage, "live"), db.HasChunk(DefaultStorage, "neworphan"), db.HasChunk(DefaultStorage, "oldorphan"))
 	}
 }
 
@@ -250,12 +250,12 @@ func TestGCSparesTouchedChunk(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	db.PutChunk("default", "reused", 100, 40, storage.ChunkKey("reused"), 100) // old orphan
+	db.PutChunk(DefaultStorage, "reused", 100, 40, storage.ChunkKey("reused"), 100) // old orphan
 	st.Put(ctx, storage.ChunkKey("reused"), strings.NewReader("reused"))
 
 	// Simulate the push side of the race: the server promised presence and
 	// re-stamped created after GC would have snapshotted.
-	if err := db.TouchChunks("default", []string{"reused"}, 9_000); err != nil {
+	if err := db.TouchChunks(DefaultStorage, []string{"reused"}, 9_000); err != nil {
 		t.Fatal(err)
 	}
 	// deleteChunkRowIf re-checks created inside the tx — must refuse.
@@ -266,16 +266,16 @@ func TestGCSparesTouchedChunk(t *testing.T) {
 	if ok {
 		t.Fatal("deleteChunkRowIf removed a re-stamped chunk")
 	}
-	if !db.HasChunk("default", "reused") {
+	if !db.HasChunk(DefaultStorage, "reused") {
 		t.Fatal("re-stamped chunk vanished")
 	}
 
 	// Full sweep honors the new stamp too.
-	deleted, _, err := db.GC(ctx, st, "default", 5_000)
+	deleted, _, err := db.GC(ctx, st, DefaultStorage, 5_000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if deleted != 0 || !db.HasChunk("default", "reused") {
+	if deleted != 0 || !db.HasChunk(DefaultStorage, "reused") {
 		t.Fatalf("GC swept a re-stamped chunk (deleted=%d)", deleted)
 	}
 }
@@ -283,8 +283,8 @@ func TestGCSparesTouchedChunk(t *testing.T) {
 // A re-upload of an existing chunk must also restart its grace window.
 func TestPutChunkRestampsCreated(t *testing.T) {
 	db := openTest(t)
-	db.PutChunk("default", "c", 100, 40, "k", 100)
-	db.PutChunk("default", "c", 100, 40, "k", 9_000) // re-upload
+	db.PutChunk(DefaultStorage, "c", 100, 40, "k", 100)
+	db.PutChunk(DefaultStorage, "c", 100, 40, "k", 9_000) // re-upload
 	ok, err := db.deleteChunkRowIf("default", "c", 5_000)
 	if err != nil {
 		t.Fatal(err)
@@ -297,8 +297,8 @@ func TestPutChunkRestampsCreated(t *testing.T) {
 func TestCacheStatsScoped(t *testing.T) {
 	db := openTest(t)
 	c, _ := db.CreateCache("default", "c", true, 40)
-	db.PutChunk("default", "s1", 100, 30, "k1", 1)
-	db.PutChunk("default", "s2", 100, 20, "k2", 1)
+	db.PutChunk(DefaultStorage, "s1", 100, 30, "k1", 1)
+	db.PutChunk(DefaultStorage, "s2", 100, 20, "k2", 1)
 	p := &Path{StorePath: "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n", NarHash: "sha256:h", NarSize: 200, Chunks: []string{"s1", "s2"}}
 	db.PutPath(c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", p)
 
@@ -382,7 +382,7 @@ func TestHasTokens(t *testing.T) {
 	if has, err := db.HasTokens(); err != nil || has {
 		t.Fatalf("HasTokens on a fresh DB = %v, %v; want false, nil", has, err)
 	}
-	if _, _, err := db.CreateToken(0, "ci", []string{"*"}, []string{"admin"}, 0); err != nil {
+	if _, _, err := db.CreateToken(0, "ci", []string{"*"}, []string{PermAdmin}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if has, err := db.HasTokens(); err != nil || !has {

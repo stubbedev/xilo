@@ -50,7 +50,7 @@ func realServer(t *testing.T) (*store.DB, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := server.New(cfg, db, map[string]storage.Storage{"default": st})
+	s, err := server.New(cfg, db, map[string]storage.Storage{store.DefaultStorage: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func narOf(size int) ([]byte, string) {
 // manifest can't stand in for what a test means to observe.
 func freshState(t *testing.T) {
 	t.Helper()
-	t.Setenv("XILO_CACHE_DIR", filepath.Join(t.TempDir(), "state"))
+	t.Setenv(EnvCacheDir, filepath.Join(t.TempDir(), "state"))
 }
 
 func fetch(t *testing.T, url string) (int, []byte) {
@@ -114,7 +114,7 @@ func TestIntegrationRealServerFastPaths(t *testing.T) {
 		}
 	}
 	storeHash := narinfo.StoreHash(pathBig)
-	stateOne := os.Getenv("XILO_CACHE_DIR") // the state dir fakeNix set up
+	stateOne := os.Getenv(EnvCacheDir) // the state dir fakeNix set up
 
 	// 1. First push, then the cache must serve the exact bytes back.
 	push("one")
@@ -156,7 +156,7 @@ func TestIntegrationRealServerFastPaths(t *testing.T) {
 
 	// 4. Drop the path and its chunks. With the manifest cache back in play the
 	// client tries put-path first, gets a 409, and must dump again to recover.
-	t.Setenv("XILO_CACHE_DIR", stateOne)
+	t.Setenv(EnvCacheDir, stateOne)
 	p, err := db.GetPath(context.Background(), mustCacheID(t, db, "one"), storeHash)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestIntegrationNoAdoptionFromPrivateCache(t *testing.T) {
 	// starts from an empty state cache so a manifest can't hide the difference.
 	for _, cache := range []string{"priv", "pub"} {
 		freshState(t)
-		secret, _, err := db.CreateToken(0, cache+"-push", []string{"default/" + cache}, []string{"push"}, 0)
+		secret, _, err := db.CreateToken(0, cache+"-push", []string{"default/" + cache}, []string{store.PermPush}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

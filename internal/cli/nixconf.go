@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/narinfo"
 	"github.com/stubbedev/xilo/internal/push"
 )
@@ -19,6 +20,8 @@ const (
 	settingSubstituters = "extra-substituters"
 	settingTrustedKeys  = "extra-trusted-public-keys"
 	keyRecord           = "# key of "
+
+	nixConfName = "nix.conf"
 
 	nixConfMode os.FileMode = 0o644
 )
@@ -35,7 +38,7 @@ func newCacheAddr(server, ref string) (cacheAddr, error) {
 	return cacheAddr{base: strings.TrimRight(server, "/"), host: id.host, account: account, cache: cache}, nil
 }
 
-func (a cacheAddr) substituter() string { return a.base + "/c/" + a.account + "/" + a.cache }
+func (a cacheAddr) substituter() string { return api.CacheURL(a.base, a.account+"/"+a.cache) }
 
 func (a cacheAddr) namesKey(key string) bool {
 	name := narinfo.KeyName(key)
@@ -170,7 +173,7 @@ func replaceManagedBlock(content string, b managedBlock) string {
 	return result + "\n"
 }
 
-func nixConfPath() string { return filepath.Join(configDir(), "nix", "nix.conf") }
+func nixConfPath() string { return filepath.Join(configDir(), "nix", nixConfName) }
 
 func addToNixConf(a cacheAddr, key string) error {
 	content, err := readIfExists(nixConfPath())

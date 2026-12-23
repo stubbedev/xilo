@@ -13,10 +13,6 @@ import (
 // point they apply rather than at boot, so changing one takes effect without a
 // restart. Each of these has exactly one enforcement site — a rule the UI can
 // set but nothing consults is worse than no rule at all.
-const (
-	settingDefaultPlan = "default_plan"  // plan a signup lands on
-	settingMaxTokenTTL = "max_token_ttl" // seconds, the longest a token may live
-)
 
 func (s *Server) instanceCap() int64 { return s.db.InstanceCap(s.cfg.Limits.TotalBytes()) }
 
@@ -24,7 +20,7 @@ func (s *Server) instanceCap() int64 { return s.db.InstanceCap(s.cfg.Limits.Tota
 // never-expiring token on a service someone pays for is a key left in a door.
 // Zero expiry means "never", which is exactly what the cap exists to refuse.
 func (s *Server) capTokenExpiry(expires int64) int64 {
-	max := s.db.SettingInt(settingMaxTokenTTL)
+	max := s.db.SettingInt(store.SettingMaxTokenTTL)
 	if max <= 0 {
 		return expires
 	}
@@ -42,16 +38,16 @@ const neverExpires = 0
 // "permanent" means.
 func (s *Server) formTokenExpiry(r *http.Request, unset int64) int64 {
 	expires := unset
-	if r.FormValue("permanent") != "" {
+	if r.FormValue(views.FieldPermanent) != "" {
 		expires = neverExpires
-	} else if secs, _ := strconv.ParseInt(r.FormValue("ttl"), 10, 64); secs > 0 {
+	} else if secs, _ := strconv.ParseInt(r.FormValue(views.FieldTTL), 10, 64); secs > 0 {
 		expires = time.Now().Unix() + secs
 	}
 	return s.capTokenExpiry(expires)
 }
 
 // defaultPlan is the plan a signup lands on when the form names none.
-func (s *Server) defaultPlan() int64 { return s.db.SettingInt(settingDefaultPlan) }
+func (s *Server) defaultPlan() int64 { return s.db.SettingInt(store.SettingDefaultPlan) }
 
 // handleInstanceRules stores the instance rules. Empty means "no rule", which
 // is how one gets removed.
@@ -60,10 +56,10 @@ func (s *Server) handleInstanceRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for key, secs := range map[string]int64{
-		store.SettingInstanceCap:    formValueOrZero(formBytes(r, "instance_cap")),
-		store.SettingCacheRetention: formValueOrZero(formSeconds(r, "default_retention")),
-		settingMaxTokenTTL:          formValueOrZero(formSeconds(r, "max_token_ttl")),
-		settingDefaultPlan:          formInt(r, "default_plan"),
+		store.SettingInstanceCap:    formValueOrZero(formBytes(r, views.FieldInstanceCap)),
+		store.SettingCacheRetention: formValueOrZero(formSeconds(r, store.SettingCacheRetention)),
+		store.SettingMaxTokenTTL:    formValueOrZero(formSeconds(r, store.SettingMaxTokenTTL)),
+		store.SettingDefaultPlan:    formInt(r, store.SettingDefaultPlan),
 	} {
 		if err := s.db.SetSetting(key, strconv.FormatInt(secs, 10)); err != nil {
 			uiError(w, r, err)

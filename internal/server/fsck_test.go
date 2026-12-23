@@ -10,6 +10,7 @@ import (
 
 	"github.com/stubbedev/xilo/internal/config"
 	"github.com/stubbedev/xilo/internal/storage"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // sabotageBlob deletes a chunk's bytes and leaves the row, the state the
@@ -39,7 +40,7 @@ func TestRunFsckRepairsAndReports(t *testing.T) {
 
 	s.runFsck(context.Background())
 
-	if db.HasChunk("default", chunkHash) {
+	if db.HasChunk(store.DefaultStorage, chunkHash) {
 		t.Fatal("the pass kept the row of a chunk whose bytes are gone")
 	}
 	if got := s.metrics.fsckBad.Load(); got == 0 {
@@ -75,7 +76,7 @@ func TestBackgroundFsckRunsOnItsSchedule(t *testing.T) {
 	s.startFsck(ctx)
 
 	deadline := time.Now().Add(10 * time.Second)
-	for db.HasChunk("default", chunkHash) {
+	for db.HasChunk(store.DefaultStorage, chunkHash) {
 		if time.Now().After(deadline) {
 			t.Fatal("background fsck never dropped the lost chunk")
 		}

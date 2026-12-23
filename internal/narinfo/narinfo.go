@@ -15,6 +15,15 @@ import (
 
 const StoreDir = "/nix/store"
 
+const (
+	HashPrefix = "sha256:"
+
+	NarSuffix     = ".nar"
+	NarinfoSuffix = ".narinfo"
+
+	CompressionNone = "none"
+)
+
 // Store-path shapes: 32 nixbase32 hash chars, a dash, then a name. The narinfo
 // wire format is newline-delimited, so StorePath/References/Deriver must be
 // validated on ingest — an embedded newline or space would otherwise let a

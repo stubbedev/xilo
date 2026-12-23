@@ -8,9 +8,9 @@ import (
 func TestPathsWithMissingChunks(t *testing.T) {
 	db := openTest(t)
 	c, _ := db.CreateCache("default", "c", true, 40)
-	db.PutChunk("default", "ok1", 10, 5, "k1", 100)
-	db.PutChunk("default", "ok2", 10, 5, "k2", 100)
-	db.PutChunk("default", "bad", 10, 5, "k3", 100)
+	db.PutChunk(DefaultStorage, "ok1", 10, 5, "k1", 100)
+	db.PutChunk(DefaultStorage, "ok2", 10, 5, "k2", 100)
+	db.PutChunk(DefaultStorage, "bad", 10, 5, "k3", 100)
 
 	putPath(t, db, c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []string{"ok1", "ok2"})
 	putPath(t, db, c.ID, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", []string{"ok1", "bad"})
@@ -38,7 +38,7 @@ func TestPathsWithMissingChunks(t *testing.T) {
 func TestDeletePathsAndChunkRows(t *testing.T) {
 	db := openTest(t)
 	c, _ := db.CreateCache("default", "c", true, 40)
-	db.PutChunk("default", "h1", 10, 5, "k1", 100)
+	db.PutChunk(DefaultStorage, "h1", 10, 5, "k1", 100)
 	putPath(t, db, c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []string{"h1"})
 
 	broken, err := db.PathsWithMissingChunks([]string{"default/h1"})
@@ -51,7 +51,7 @@ func TestDeletePathsAndChunkRows(t *testing.T) {
 	if err := db.DeleteChunkRows("default", []string{"h1"}); err != nil {
 		t.Fatal(err)
 	}
-	if db.HasChunk("default", "h1") {
+	if db.HasChunk(DefaultStorage, "h1") {
 		t.Fatal("chunk row survived")
 	}
 	if _, err := db.GetPath(context.Background(), c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {

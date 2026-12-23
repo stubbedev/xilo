@@ -9,12 +9,12 @@ import (
 func TestAccountLifecycle(t *testing.T) {
 	db := openTest(t)
 
-	a, err := db.EnsureAccount("acme", "org")
-	if err != nil || a.ID == 0 || a.Slug != "acme" || a.Kind != "org" {
+	a, err := db.EnsureAccount("acme", KindOrg)
+	if err != nil || a.ID == 0 || a.Slug != "acme" || a.Kind != KindOrg {
 		t.Fatalf("EnsureAccount: %+v %v", a, err)
 	}
 	// Idempotent.
-	if again, err := db.EnsureAccount("acme", "org"); err != nil || again.ID != a.ID {
+	if again, err := db.EnsureAccount("acme", KindOrg); err != nil || again.ID != a.ID {
 		t.Fatalf("EnsureAccount idempotence: %+v %v", again, err)
 	}
 
@@ -36,7 +36,7 @@ func TestAccountLifecycle(t *testing.T) {
 		t.Fatalf("plan not applied: %+v", got)
 	}
 
-	db.EnsureAccount("beta", "org")
+	db.EnsureAccount("beta", KindOrg)
 	// A fresh database has no accounts of its own — in particular no
 	// "default" — so this lists exactly what was created, slug-sorted.
 	list, err := db.ListAccounts()
@@ -50,7 +50,7 @@ func TestAccountLifecycle(t *testing.T) {
 // re-parent the user's orphaned private caches to the new org's owner.
 func TestDeletedUserSlugNotAdoptableAsOrg(t *testing.T) {
 	db := openTest(t)
-	u, err := db.CreateUser("alice", "a@x.test", "hash", "user")
+	u, err := db.CreateUser("alice", "a@x.test", "hash", RoleUser)
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestDeletedUserSlugNotAdoptableAsOrg(t *testing.T) {
 		t.Fatalf("DeleteUser: %v", err)
 	}
 	// The personal account is soft-deleted but its row (and any caches) survive.
-	if _, err := db.EnsureAccount("alice", "org"); !errors.Is(err, ErrSlugReserved) {
+	if _, err := db.EnsureAccount("alice", KindOrg); !errors.Is(err, ErrSlugReserved) {
 		t.Fatalf("EnsureAccount(alice, org) = %v, want ErrSlugReserved", err)
 	}
 	// The dead row must not have been flipped live.
@@ -70,36 +70,36 @@ func TestDeletedUserSlugNotAdoptableAsOrg(t *testing.T) {
 		t.Fatalf("deleted account resurfaced: %v", err)
 	}
 	// A deleted org of the same kind can still be recreated cleanly.
-	org, err := db.EnsureAccount("beta", "org")
+	org, err := db.EnsureAccount("beta", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteOrg(org.ID); err != nil {
 		t.Fatalf("DeleteOrg: %v", err)
 	}
-	if again, err := db.EnsureAccount("beta", "org"); err != nil || again.ID != org.ID {
+	if again, err := db.EnsureAccount("beta", KindOrg); err != nil || again.ID != org.ID {
 		t.Fatalf("recreate deleted org: %+v %v", again, err)
 	}
 }
 
 func TestUserAccountsAndMembers(t *testing.T) {
 	db := openTest(t)
-	org, err := db.EnsureAccount("acme", "org")
+	org, err := db.EnsureAccount("acme", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// CreateUser also creates the personal account with the user as owner.
-	u, err := db.CreateUser("alice", "a@x.test", "hash", "user")
+	u, err := db.CreateUser("alice", "a@x.test", "hash", RoleUser)
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
 	accs, err := db.UserAccounts(u.ID)
-	if err != nil || len(accs) != 1 || accs[0].Slug != "alice" || accs[0].Kind != "org" {
+	if err != nil || len(accs) != 1 || accs[0].Slug != "alice" || accs[0].Kind != KindOrg {
 		t.Fatalf("UserAccounts personal: %v %v", accs, err)
 	}
 
-	if err := db.SetMember(org.ID, u.ID, "admin"); err != nil {
+	if err := db.SetMember(org.ID, u.ID, RoleAdmin); err != nil {
 		t.Fatalf("SetMember: %v", err)
 	}
 	accs, err = db.UserAccounts(u.ID)
@@ -108,7 +108,7 @@ func TestUserAccountsAndMembers(t *testing.T) {
 	}
 
 	ms, err := db.ListMembers(org.ID)
-	if err != nil || len(ms) != 1 || ms[0].UserName != "alice" || ms[0].Role != "admin" ||
+	if err != nil || len(ms) != 1 || ms[0].UserName != "alice" || ms[0].Role != RoleAdmin ||
 		ms[0].AccountID != org.ID || ms[0].UserID != u.ID {
 		t.Fatalf("ListMembers: %+v %v", ms, err)
 	}
@@ -149,8 +149,8 @@ func TestListAccountCachesAndStorage(t *testing.T) {
 
 func TestPresentSet(t *testing.T) {
 	db := openTest(t)
-	db.PutChunk("default", "h1", 1, 1, "k1", 1)
-	db.PutChunk("default", "h2", 1, 1, "k2", 1)
+	db.PutChunk(DefaultStorage, "h1", 1, 1, "k1", 1)
+	db.PutChunk(DefaultStorage, "h2", 1, 1, "k2", 1)
 
 	got, err := db.presentSet("chunks", "hash", []string{"h1", "h2", "hx"})
 	if err != nil || len(got) != 2 || !got["h1"] || !got["h2"] || got["hx"] {

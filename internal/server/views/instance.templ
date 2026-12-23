@@ -58,9 +58,9 @@ templ Instance(d InstanceData) {
 // button — it is a ruled section like the rest of the page.
 templ policySection(d InstanceData) {
 	@ListSection(T(ctx, "inst.policy"), nil) {
-		<form method="post" action="/admin/settings/instance" class="border-y" onchange="this.requestSubmit()">
-			@PermSwitchID("allow_registrations", "allow_registrations", "on", T(ctx, "inst.regs"), d.AllowRegs)
-			@PermSwitchID("require_approval", "require_approval", "on", T(ctx, "inst.approve"), d.RequireOK)
+		<form method="post" action={ templ.SafeURL(RouteSettingsInstance) } class="border-y" onchange="this.requestSubmit()">
+			@PermSwitchID(store.SettingRegistrations, store.SettingRegistrations, "on", T(ctx, "inst.regs"), d.AllowRegs)
+			@PermSwitchID(store.SettingRequireApproval, store.SettingRequireApproval, "on", T(ctx, "inst.approve"), d.RequireOK)
 		</form>
 	}
 }
@@ -72,16 +72,16 @@ templ policySection(d InstanceData) {
 // hobbyist's instance looks like.
 templ rulesSection(d InstanceData) {
 	@ListSection(T(ctx, "rules.title"), nil) {
-		<form method="post" action="/admin/settings/rules" class="space-y-4 border-y py-4">
+		<form method="post" action={ templ.SafeURL(RouteSettingsRules) } class="space-y-4 border-y py-4">
 			<div class="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
 				@FieldInfo("", T(ctx, "rules.cap"), T(ctx, "rules.caphint")) {
-					@SizeInput("instance_cap", d.InstanceCap)
+					@SizeInput(FieldInstanceCap, d.InstanceCap)
 				}
 				@FieldInfo("", T(ctx, "rules.retention"), T(ctx, "rules.retentionhint")) {
-					@DurationInput("default_retention", d.DefaultRetain)
+					@DurationInput(store.SettingCacheRetention, d.DefaultRetain)
 				}
 				@FieldInfo("", T(ctx, "rules.tokenttl"), T(ctx, "rules.tokenttlhint")) {
-					@DurationInput("max_token_ttl", d.MaxTokenTTL)
+					@DurationInput(store.SettingMaxTokenTTL, d.MaxTokenTTL)
 				}
 				if d.SelfService {
 					@FieldInfo("", T(ctx, "rules.defaultplan"), T(ctx, "rules.defaultplanhint")) {
@@ -102,7 +102,7 @@ templ rulesSection(d InstanceData) {
 // planSelect picks the signup default; "none" leaves signups choosing.
 templ planSelect(plans []store.Plan, selected int64) {
 	@selectbox.SelectBox() {
-		@selectbox.Trigger(selectbox.TriggerProps{Name: "default_plan", Attributes: templ.Attributes{"aria-label": T(ctx, "rules.defaultplan")}}) {
+		@selectbox.Trigger(selectbox.TriggerProps{Name: store.SettingDefaultPlan, Attributes: templ.Attributes{"aria-label": T(ctx, "rules.defaultplan")}}) {
 			@selectbox.Value(selectbox.ValueProps{Placeholder: T(ctx, "rules.noplan")})
 		}
 		@selectbox.Content(selectbox.ContentProps{NoSearch: noSearch(len(plans) + 1)}) {
@@ -154,7 +154,7 @@ templ plansCard(plans []store.Plan) {
 											@editPlanDialog(p)
 											@ConfirmForm(Confirm{
 												ID:             "plan-" + strconv.FormatInt(p.ID, 10),
-												Action:         "/admin/plans/" + strconv.FormatInt(p.ID, 10) + "/delete",
+											Action:         IDLink(RoutePlanDelete, p.ID),
 												Title:          T(ctx, "plan.deletetitle"),
 												Message:        Tf(ctx, "plan.deletemsg", p.Name),
 												ConfirmLabel:   T(ctx, "action.delete"),
@@ -182,7 +182,7 @@ templ newPlanDialog() {
 			@PlusButton(T(ctx, "action.new"))
 		}
 		@DialogBox(T(ctx, "plan.new"), T(ctx, "plan.hint"), true) {
-			@planFormBody("/admin/plans", nil, "plus", T(ctx, "action.create"), "dlg-plan-new")
+			@planFormBody(RoutePlans, nil, "plus", T(ctx, "action.create"), "dlg-plan-new")
 		}
 	}
 }
@@ -195,7 +195,7 @@ templ editPlanDialog(p store.Plan) {
 			@RowAction("square-pen", T(ctx, "action.edit"), false)
 		}
 		@DialogBox(T(ctx, "plan.edit"), T(ctx, "plan.hint"), true) {
-			@planFormBody("/admin/plans/"+strconv.FormatInt(p.ID, 10)+"/edit", &p, "check", T(ctx, "action.save"), id)
+			@planFormBody(IDLink(RoutePlanEdit, p.ID), &p, "check", T(ctx, "action.save"), id)
 		}
 	}
 }
@@ -204,25 +204,25 @@ templ editPlanDialog(p store.Plan) {
 templ planFormBody(action string, p *store.Plan, submitIcon, submitLabel, dlgID string) {
 	<form method="post" action={ templ.SafeURL(action) } class="mt-2 space-y-4">
 		@Field(dlgID+"-name", T(ctx, "plan.name")) {
-			@input.Input(input.Props{ID: dlgID + "-name", Name: "name", Value: planName(p), Placeholder: T(ctx, "ph.planname"), Required: true, Attributes: templ.Attributes{"autocomplete": "off"}})
+			@input.Input(input.Props{ID: dlgID + "-name", Name: FieldName, Value: planName(p), Placeholder: T(ctx, "ph.planname"), Required: true, Attributes: templ.Attributes{"autocomplete": "off"}})
 		}
 		<div class="grid gap-4 sm:grid-cols-2">
 			@Field(dlgID+"-caches", T(ctx, "plan.maxcaches")) {
-				@input.Input(input.Props{ID: dlgID + "-caches", Name: "max_caches", Type: input.TypeNumber, Value: planLimit(p, "caches"), Placeholder: T(ctx, "ph.zerounlimited"), Attributes: templ.Attributes{"min": "0", "autocomplete": "off"}})
+				@input.Input(input.Props{ID: dlgID + "-caches", Name: FieldMaxCaches, Type: input.TypeNumber, Value: planLimit(p, "caches"), Placeholder: T(ctx, "ph.zerounlimited"), Attributes: templ.Attributes{"min": "0", "autocomplete": "off"}})
 			}
 			@Field(dlgID+"-members", T(ctx, "plan.maxmembers")) {
-				@input.Input(input.Props{ID: dlgID + "-members", Name: "max_members", Type: input.TypeNumber, Value: planLimit(p, "members"), Placeholder: T(ctx, "ph.zerounlimited"), Attributes: templ.Attributes{"min": "0", "autocomplete": "off"}})
+				@input.Input(input.Props{ID: dlgID + "-members", Name: FieldMaxMembers, Type: input.TypeNumber, Value: planLimit(p, "members"), Placeholder: T(ctx, "ph.zerounlimited"), Attributes: templ.Attributes{"min": "0", "autocomplete": "off"}})
 			}
 		</div>
 		@Field("", T(ctx, "plan.maxstorage")) {
-			@SizeInput("plan_storage", planBytes(p))
+			@SizeInput(FieldPlanStorage, planBytes(p))
 		}
 		@Field("", T(ctx, "plan.maxretention")) {
-			@DurationInput("plan_retention", planSecs(p))
+			@DurationInput(FieldPlanRetention, planSecs(p))
 		}
 		@SwitchGroup() {
-			@PermSwitchID(dlgID+"-orgs_allowed", "orgs_allowed", "on", T(ctx, "plan.orgsallowed"), p != nil && p.OrgsAllowed)
-			@PermSwitchID(dlgID+"-public", "public", "on", T(ctx, "plan.public"), p == nil || p.Public)
+			@PermSwitchID(dlgID+"-orgs_allowed", FieldOrgsAllowed, "on", T(ctx, "plan.orgsallowed"), p != nil && p.OrgsAllowed)
+			@PermSwitchID(dlgID+"-public", FieldPublic, "on", T(ctx, "plan.public"), p == nil || p.Public)
 		}
 		@DialogFooter(dlgID, submitIcon, submitLabel)
 	</form>
@@ -247,8 +247,8 @@ templ usersCard(actingName string, multiTenant bool, users []store.User) {
 							}
 							@table.Cell(table.CellProps{Class: "text-right"}) {
 								@RowActions() {
-									if u.Status == "pending" {
-										<form method="post" action={ templ.SafeURL("/admin/users/" + strconv.FormatInt(u.ID, 10) + "/approve") }>
+									if u.Status == store.StatusPending {
+										<form method="post" action={ templ.SafeURL(IDLink(RouteUserApprove, u.ID)) }>
 											@RowAction("user-check", T(ctx, "users.approve"), true)
 										</form>
 									}
@@ -258,7 +258,7 @@ templ usersCard(actingName string, multiTenant bool, users []store.User) {
 									if u.Name != actingName && !u.Superadmin() {
 										@ConfirmForm(Confirm{
 											ID:             "del-user-" + strconv.FormatInt(u.ID, 10),
-											Action:         "/admin/users/" + strconv.FormatInt(u.ID, 10) + "/delete",
+											Action:         IDLink(RouteUserDelete, u.ID),
 											Title:          T(ctx, "users.deletetitle"),
 											Message:        Tf(ctx, "users.deletemsg", u.Name),
 											ConfirmLabel:   T(ctx, "action.delete"),
@@ -287,9 +287,9 @@ templ resetUserDialog(u store.User) {
 			@RowAction("key-round", T(ctx, "users.reset"), false)
 		}
 		@DialogBox(Tf(ctx, "users.resetfor", u.Name), T(ctx, "users.resethint"), false) {
-			<form method="post" action={ templ.SafeURL("/admin/users/" + strconv.FormatInt(u.ID, 10) + "/reset") } class="mt-2 space-y-4">
+			<form method="post" action={ templ.SafeURL(IDLink(RouteUserReset, u.ID)) } class="mt-2 space-y-4">
 				@Field("reset-pw-"+strconv.FormatInt(u.ID, 10), T(ctx, "users.newpw")) {
-					@input.Input(input.Props{ID: "reset-pw-" + strconv.FormatInt(u.ID, 10), Name: "password", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "off", "minlength": "8"}})
+					@input.Input(input.Props{ID: "reset-pw-" + strconv.FormatInt(u.ID, 10), Name: FieldPassword, Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "off", "minlength": "8"}})
 				}
 				@DialogFooter(id, "key-round", T(ctx, "action.reset"))
 			</form>
@@ -303,15 +303,15 @@ templ newUserDialog(multiTenant bool) {
 			@PlusButton(T(ctx, "action.new"))
 		}
 		@DialogBox(T(ctx, "users.new"), T(ctx, "users.hint"), false) {
-			<form method="post" action="/admin/users" class="mt-2 space-y-4">
+			<form method="post" action={ templ.SafeURL(RouteUsers) } class="mt-2 space-y-4">
 				@Field("nu-name", T(ctx, "users.name")) {
-					@input.Input(input.Props{ID: "nu-name", Name: "username", Placeholder: T(ctx, "ph.newuser"), Required: true, Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "off"}})
+					@input.Input(input.Props{ID: "nu-name", Name: FieldUsername, Placeholder: T(ctx, "ph.newuser"), Required: true, Attributes: templ.Attributes{"pattern": "[-a-z0-9_]+", "autocomplete": "off"}})
 				}
 				@Field("nu-email", T(ctx, "users.email")) {
-					@input.Input(input.Props{ID: "nu-email", Name: "email", Type: input.TypeEmail, Placeholder: T(ctx, "ph.newemail"), Required: multiTenant, Attributes: templ.Attributes{"autocomplete": "off"}})
+					@input.Input(input.Props{ID: "nu-email", Name: FieldEmail, Type: input.TypeEmail, Placeholder: T(ctx, "ph.newemail"), Required: multiTenant, Attributes: templ.Attributes{"autocomplete": "off"}})
 				}
 				@Field("nu-pw", T(ctx, "login.password")) {
-					@input.Input(input.Props{ID: "nu-pw", Name: "password", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "off", "minlength": "8"}})
+					@input.Input(input.Props{ID: "nu-pw", Name: FieldPassword, Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "off", "minlength": "8"}})
 				}
 				@DialogFooter("dlg-user-new", "plus", T(ctx, "action.create"))
 			</form>
@@ -327,7 +327,7 @@ templ maintCard() {
 			@ActionRow(T(ctx, "inst.gcdesc")) {
 				@ConfirmForm(Confirm{
 					ID:           "gc",
-					Action:       "/admin/gc",
+					Action:       RouteGC,
 					Title:        T(ctx, "inst.gctitle"),
 					Message:      T(ctx, "inst.gcmsg"),
 					ConfirmLabel: T(ctx, "inst.gcrun"),

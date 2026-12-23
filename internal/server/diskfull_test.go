@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stubbedev/xilo/internal/storage"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 type fullDisk struct{ storage.Storage }
@@ -36,7 +37,7 @@ func TestPutChunkOnAFullDiskIs507WithoutServerPaths(t *testing.T) {
 	if strings.Contains(string(body), "/data") || strings.Contains(string(body), ".tmp-") {
 		t.Fatalf("body leaks a server path: %q", body)
 	}
-	if db.HasChunk("default", ch) {
+	if db.HasChunk(store.DefaultStorage, ch) {
 		t.Fatal("chunk row recorded although its blob was never written")
 	}
 }

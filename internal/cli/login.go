@@ -26,7 +26,7 @@ func loginCmd() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if token == "" {
-				token = os.Getenv("XILO_TOKEN")
+				token = os.Getenv(envToken)
 			}
 			cc := loadClientConfig()
 			if cc.Servers == nil {
@@ -74,7 +74,7 @@ func loginCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&token, "token", "", "token to save (env XILO_TOKEN)")
-	c.Flags().StringVar(&name, "name", "default", "profile name")
+	c.Flags().StringVar(&name, "name", defaultProfile, "profile name")
 	c.Flags().StringVar(&cache, "cache", "", "default push/use target on this server (ns/cache)")
 	c.Flags().BoolVar(&makeDefault, "default", false, "make this the default profile")
 	return c

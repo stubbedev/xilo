@@ -6,6 +6,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/server/views"
 )
 
 // The admin's short private cache is what the hover-preload spends: the page
@@ -20,15 +23,15 @@ func TestAdminPagesAreBrieflyCacheable(t *testing.T) {
 	defer ts.Close()
 	c := adminClient(t, ts)
 
-	resp, err := c.Get(ts.URL + "/admin")
+	resp, err := c.Get(ts.URL + views.RouteAdmin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "private") || !strings.Contains(cc, "max-age=5") {
+	if cc := resp.Header.Get(api.HeaderCacheControl); !strings.Contains(cc, "private") || !strings.Contains(cc, "max-age=5") {
 		t.Fatalf("Cache-Control = %q, want private max-age=5", cc)
 	}
-	if v := resp.Header.Get("Vary"); !strings.Contains(v, "Cookie") {
+	if v := resp.Header.Get(api.HeaderVary); !strings.Contains(v, "Cookie") {
 		t.Fatalf("Vary = %q, want Cookie", v)
 	}
 }
@@ -41,12 +44,12 @@ func TestAppearanceReloadsBoostedClients(t *testing.T) {
 	bootstrapAdmin(t, db)
 	c := adminClient(t, ts)
 
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/admin/account/appearance",
-		strings.NewReader(url.Values{"theme": {"gruvbox"}, "locale": {"de"}}.Encode()))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+views.RouteAccountAppearance,
+		strings.NewReader(url.Values{views.FieldTheme: {"gruvbox"}, views.FieldLocale: {"de"}}.Encode()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set(api.HeaderContentType, api.MediaForm)
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-Boosted", "true")
 	resp, err := c.Do(req)
@@ -66,12 +69,12 @@ func TestAppearanceReloadsBoostedClients(t *testing.T) {
 
 	// A fragment request (no HX-Boosted) keeps the client-side redirect, and a
 	// plain form post keeps the 303: neither may turn into a 204.
-	resp, err = c.PostForm(ts.URL+"/admin/account/appearance", url.Values{"theme": {""}, "locale": {""}})
+	resp, err = c.PostForm(ts.URL+views.RouteAccountAppearance, url.Values{views.FieldTheme: {""}, views.FieldLocale: {""}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/admin/account" {
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.Path != views.RouteAccount {
 		t.Fatalf("plain appearance post → %d at %s", resp.StatusCode, resp.Request.URL.Path)
 	}
 }

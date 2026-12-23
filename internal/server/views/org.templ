@@ -2,8 +2,9 @@ package views
 
 import (
 	"context"
+	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/store"
 	"strconv"
-
 
 	"github.com/templui/templui/components/button"
 	"github.com/templui/templui/components/dialog"
@@ -50,21 +51,21 @@ templ Org(d OrgPageData) {
 											</div>
 										}
 										@table.Cell(table.CellProps{Class: "text-right"}) {
-											if d.CanManage && m.Role != "owner" {
+											if d.CanManage && m.Role != store.RoleOwner {
 												@RowActions() {
-													<form method="post" action={ templ.SafeURL("/admin/org/" + d.Info.Account.Slug + "/members") }>
-														<input type="hidden" name="user_id" value={ strconv.FormatInt(m.UserID, 10) }/>
-														if m.Role == "admin" {
-															<input type="hidden" name="role" value="user"/>
+													<form method="post" action={ templ.SafeURL(api.Link(RouteOrgMembers, d.Info.Account.Slug)) }>
+														<input type="hidden" name={ FieldUserID } value={ strconv.FormatInt(m.UserID, 10) }/>
+														if m.Role == store.RoleAdmin {
+															<input type="hidden" name={ FieldRole } value={ store.RoleUser }/>
 															@RowAction("user-minus", T(ctx, "users.demote"), true)
 														} else {
-															<input type="hidden" name="role" value="admin"/>
+															<input type="hidden" name={ FieldRole } value={ store.RoleAdmin }/>
 															@RowAction("user-plus", T(ctx, "users.promote"), true)
 														}
 													</form>
 													@ConfirmForm(Confirm{
 														ID:             "rm-member-" + strconv.FormatInt(m.UserID, 10),
-														Action:         "/admin/org/" + d.Info.Account.Slug + "/members/" + strconv.FormatInt(m.UserID, 10) + "/remove",
+														Action:         api.Link(RouteOrgMemberRemove, d.Info.Account.Slug, itoa(m.UserID)),
 														Title:          T(ctx, "org.removetitle"),
 														Message:        Tf(ctx, "org.removemsg", m.UserName, d.Info.Account.Slug),
 														ConfirmLabel:   T(ctx, "action.remove"),
@@ -88,7 +89,7 @@ templ Org(d OrgPageData) {
 			@ListSection(T(ctx, "org.caches"), nil) {
 				if len(d.Caches) == 0 {
 					@EmptyState("database", T(ctx, "empty.none")) {
-						@button.Button(button.Props{Href: "/admin", Size: button.SizeSm, Variant: button.VariantOutline}) {
+						@button.Button(button.Props{Href: RouteAdmin, Size: button.SizeSm, Variant: button.VariantOutline}) {
 							@Icon("plus")
 							<span>{ T(ctx, "caches.new") }</span>
 						}
@@ -117,15 +118,15 @@ templ addMemberDialog(d OrgPageData) {
 			@PlusButton(T(ctx, "action.add"))
 		}
 		@DialogBox(T(ctx, "org.addmember"), T(ctx, "org.addmemberhint"), false) {
-			<form method="post" action={ templ.SafeURL("/admin/org/" + d.Info.Account.Slug + "/members") } class="mt-2 space-y-4">
+			<form method="post" action={ templ.SafeURL(api.Link(RouteOrgMembers, d.Info.Account.Slug)) } class="mt-2 space-y-4">
 				@Field("member-user", T(ctx, "org.member")) {
 					@input.Input(input.Props{
-						ID: "member-user", Name: "user", Placeholder: T(ctx, "ph.memberuser"), Required: true,
+						ID: "member-user", Name: FieldUser, Placeholder: T(ctx, "ph.memberuser"), Required: true,
 						Attributes: templ.Attributes{"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false"},
 					})
 				}
 				@Field("", T(ctx, "users.role")) {
-					@roleSelect("role", "user")
+					@roleSelect(FieldRole, store.RoleUser)
 				}
 				@DialogFooter("dlg-member", "user-plus", T(ctx, "action.add"))
 			</form>
@@ -140,10 +141,10 @@ templ roleSelect(name, value string) {
 			@selectbox.Value(selectbox.ValueProps{})
 		}
 		@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
-			@selectbox.Item(selectbox.ItemProps{Value: "user", Selected: value == "user"}) {
+			@selectbox.Item(selectbox.ItemProps{Value: store.RoleUser, Selected: value == store.RoleUser}) {
 				{ T(ctx, "role.user") }
 			}
-			@selectbox.Item(selectbox.ItemProps{Value: "admin", Selected: value == "admin"}) {
+			@selectbox.Item(selectbox.ItemProps{Value: store.RoleAdmin, Selected: value == store.RoleAdmin}) {
 				{ T(ctx, "role.admin") }
 			}
 		}
@@ -164,4 +165,4 @@ func UsagePhrase(ctx context.Context, o OrgInfo) string {
 }
 
 // orgParent is the organizations list — one page for every viewer.
-func orgParent(Nav) string { return "/admin/orgs" }
+func orgParent(Nav) string { return RouteOrgs }

@@ -5,14 +5,16 @@ import (
 	"errors"
 	"log"
 	"net/http"
+
+	"github.com/stubbedev/xilo/internal/api"
+
 	netmail "net/mail"
 	"strconv"
 	"strings"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/stubbedev/xilo/internal/server/views"
 	"github.com/stubbedev/xilo/internal/store"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // Self-service surface: self-registration with plan selection, instance
@@ -22,19 +24,19 @@ import (
 // flag governs signup, not tenancy.
 
 func (s *Server) registerTenancy(mux router) {
-	mux.HandleFunc("GET /register", s.handleRegisterForm)
-	mux.HandleFunc("POST /register", s.handleRegister)
-	mux.HandleFunc("POST /admin/settings/instance", s.handleInstanceSettings)
-	mux.HandleFunc("POST /admin/plans", s.handleCreatePlan)
-	mux.HandleFunc("POST /admin/plans/{id}/edit", s.handleEditPlan)
-	mux.HandleFunc("POST /admin/plans/{id}/delete", s.handleDeletePlan)
-	mux.HandleFunc("POST /admin/users/{id}/approve", s.handleApproveUser)
-	mux.HandleFunc("POST /admin/neworg", s.handleUserCreateOrg)
+	mux.HandleFunc(onGet+views.RouteRegister, s.handleRegisterForm)
+	mux.HandleFunc(onPost+views.RouteRegister, s.handleRegister)
+	mux.HandleFunc(onPost+views.RouteSettingsInstance, s.handleInstanceSettings)
+	mux.HandleFunc(onPost+views.RoutePlans, s.handleCreatePlan)
+	mux.HandleFunc(onPost+views.RoutePlanEdit, s.handleEditPlan)
+	mux.HandleFunc(onPost+views.RoutePlanDelete, s.handleDeletePlan)
+	mux.HandleFunc(onPost+views.RouteUserApprove, s.handleApproveUser)
+	mux.HandleFunc(onPost+views.RouteNewOrg, s.handleUserCreateOrg)
 }
 
 // registrationOpen reports whether self-registration is currently possible.
 func (s *Server) registrationOpen() bool {
-	return s.cfg.SelfService && s.db.SettingBool("allow_registrations", false)
+	return s.cfg.SelfService && s.db.SettingBool(store.SettingRegistrations, false)
 }
 
 // validEmail is a light structural check (net/mail) — good enough to reject
@@ -49,7 +51,7 @@ func validEmail(email string) bool {
 
 // requireApproval reports whether new registrations start pending.
 func (s *Server) requireApproval() bool {
-	return s.db.SettingBool("require_approval", true)
+	return s.db.SettingBool(store.SettingRequireApproval, true)
 }
 
 func (s *Server) handleRegisterForm(w http.ResponseWriter, r *http.Request) {
@@ -85,9 +87,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		views.Register(plans, views.Flash{Msg: msg}).Render(r.Context(), w)
 	}
 
-	username := strings.TrimSpace(r.FormValue("username"))
-	email := strings.TrimSpace(r.FormValue("email"))
-	password := r.FormValue("password")
+	username := strings.TrimSpace(r.FormValue(views.FieldUsername))
+	email := strings.TrimSpace(r.FormValue(views.FieldEmail))
+	password := r.FormValue(views.FieldPassword)
 	if !store.ValidSlug(username) {
 		fail(views.T(r.Context(), "reg.err.username"))
 		return
@@ -105,7 +107,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var plan *store.Plan
-	pid, _ := strconv.ParseInt(r.FormValue("plan"), 10, 64)
+	pid, _ := strconv.ParseInt(r.FormValue(views.FieldPlan), 10, 64)
 	if pid == 0 {
 		pid = s.defaultPlan() // the instance's rule for "no plan named"
 	}
@@ -121,7 +123,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	orgName := strings.TrimSpace(r.FormValue("org"))
+	orgName := strings.TrimSpace(r.FormValue(views.FieldOrg))
 	if orgName != "" {
 		if plan == nil || !plan.OrgsAllowed {
 			fail(views.T(r.Context(), "reg.err.noorgs"))
@@ -200,16 +202,16 @@ func planFromForm(r *http.Request) store.Plan {
 		}
 		return n
 	}
-	storageBytes, _ := formBytes(r, "plan_storage")
-	retention, _ := formSeconds(r, "plan_retention")
+	storageBytes, _ := formBytes(r, views.FieldPlanStorage)
+	retention, _ := formSeconds(r, views.FieldPlanRetention)
 	return store.Plan{
-		Name:         strings.TrimSpace(r.FormValue("name")),
+		Name:         strings.TrimSpace(r.FormValue(views.FieldName)),
 		MaxCaches:    geti("max_caches"),
 		MaxMembers:   geti("max_members"),
 		MaxStorage:   storageBytes,
 		MaxRetention: retention,
-		OrgsAllowed:  r.FormValue("orgs_allowed") != "",
-		Public:       r.FormValue("public") != "",
+		OrgsAllowed:  r.FormValue(views.FieldOrgsAllowed) != "",
+		Public:       r.FormValue(views.FieldPublic) != "",
 	}
 }
 
@@ -223,7 +225,7 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.db.CreatePlan(&p); err != nil {
-		s.flashStore(w, r, "/admin/settings", err)
+		s.flashStore(w, r, views.RouteSettings, err)
 		return
 	}
 	s.instanceFlash(w, r, views.Tf(r.Context(), "flash.plancreated", p.Name))
@@ -233,7 +235,7 @@ func (s *Server) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, _ := strconv.ParseInt(r.PathValue(api.ParamID), 10, 64)
 	cur, err := s.db.GetPlan(id)
 	if errors.Is(err, store.ErrNotFound) {
 		s.notFound(w, r)
@@ -259,9 +261,9 @@ func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, _ := strconv.ParseInt(r.PathValue(api.ParamID), 10, 64)
 	if err := s.db.DeletePlan(id); err != nil {
-		s.flashStore(w, r, "/admin/settings", err)
+		s.flashStore(w, r, views.RouteSettings, err)
 		return
 	}
 	s.instanceFlash(w, r, views.T(r.Context(), "flash.plandeleted"))
@@ -275,7 +277,7 @@ func (s *Server) handleApproveUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.db.SetUserStatus(u.ID, "active"); err != nil {
+	if err := s.db.SetUserStatus(u.ID, store.StatusActive); err != nil {
 		uiError(w, r, err)
 		return
 	}
@@ -322,7 +324,7 @@ func (s *Server) handleUserCreateOrg(w http.ResponseWriter, r *http.Request) {
 		uiFail(w, r, http.StatusForbidden, views.T(r.Context(), "err.noorgs"), nil)
 		return
 	}
-	name := strings.TrimSpace(r.FormValue("name"))
+	name := strings.TrimSpace(r.FormValue(views.FieldName))
 	var planID int64 = noPlan
 	if !u.Superadmin() {
 		personal, err := s.db.GetAccount(u.Name)
@@ -333,7 +335,7 @@ func (s *Server) handleUserCreateOrg(w http.ResponseWriter, r *http.Request) {
 		planID = personal.PlanID
 	}
 	if _, err := s.db.CreateOrg(name, u.ID, planID); err != nil {
-		s.flashStore(w, r, "/admin/orgs", err)
+		s.flashStore(w, r, views.RouteOrgs, err)
 		return
 	}
 	s.orgsFlash(w, r, views.Tf(r.Context(), "flash.orgcreated", name))

@@ -1,11 +1,11 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/stubbedev/xilo/internal/server/views"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // handleAccountStatus moves one workspace through the lifecycle — read-only,
@@ -15,16 +15,16 @@ func (s *Server) handleAccountStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	acct, err := s.db.GetAccount(r.PathValue("slug"))
+	acct, err := s.db.GetAccount(r.PathValue(views.ParamSlug))
 	if err != nil {
 		s.notFound(w, r)
 		return
 	}
-	if err := s.db.SetAccountStatus(acct.ID, r.FormValue("status")); err != nil {
-		s.flashStore(w, r, "/admin/console", err)
+	if err := s.db.SetAccountStatus(acct.ID, r.FormValue(views.FieldStatus)); err != nil {
+		s.flashStore(w, r, views.RouteConsole, err)
 		return
 	}
-	s.flashRedirect(w, r, "/admin/console", views.Tf(r.Context(), "flash.statusset", acct.Slug))
+	s.flashRedirect(w, r, views.RouteConsole, views.Tf(r.Context(), "flash.statusset", acct.Slug))
 }
 
 // handleConsole renders the instance overview: what the whole service holds,
@@ -42,10 +42,7 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Global = global
-	d.Dedup = "1.00"
-	if global.StoredBytes > 0 {
-		d.Dedup = fmt.Sprintf("%.2f", float64(global.LogicalBytes)/float64(global.StoredBytes))
-	}
+	d.Dedup = views.DedupRatio(global.LogicalBytes, global.StoredBytes)
 	users, err := s.db.ListUsers()
 	if err != nil {
 		uiError(w, r, err)
@@ -57,9 +54,9 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		uiError(w, r, err)
 		return
 	}
-	month := time.Now().UTC().Format("2006-01")
+	month := store.EgressMonth(time.Now())
 	for _, acct := range accounts {
-		if acct.Kind != "org" {
+		if acct.Kind != store.KindOrg {
 			continue
 		}
 		info, err := s.orgInfo(acct, month)

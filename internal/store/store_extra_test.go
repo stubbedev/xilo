@@ -191,10 +191,10 @@ func TestTokenCRUD(t *testing.T) {
 	if len(tok.Perms) != 1 || tok.Perms[0] != "pull" {
 		t.Fatalf("defaults not applied: %+v", tok)
 	}
-	if !db.Authorize(secret, "default", "a", "pull", 100) {
+	if !db.Authorize(secret, "default", "a", PermPull, 100) {
 		t.Fatal("token should pull its cache")
 	}
-	if db.Authorize(secret, "default", "b", "pull", 100) {
+	if db.Authorize(secret, "default", "b", PermPull, 100) {
 		t.Fatal("token must not pull another cache")
 	}
 
@@ -206,14 +206,14 @@ func TestTokenCRUD(t *testing.T) {
 		t.Fatalf("GetToken(missing) = %v, want ErrNotFound", err)
 	}
 
-	db.CreateToken(0, "t2", []string{"default/a"}, []string{"push"}, 500)
+	db.CreateToken(0, "t2", []string{"default/a"}, []string{PermPush}, 500)
 	list, err := db.ListTokens()
 	if err != nil || len(list) != 2 || list[0].Name != "t1" || list[1].Name != "t2" {
 		t.Fatalf("ListTokens = %v err=%v", list, err)
 	}
 
 	// UpdateToken keeps the single-cache rule
-	if err := db.UpdateToken(tok.ID, "renamed", []string{"default/b"}, []string{"push"}, 777); err != nil {
+	if err := db.UpdateToken(tok.ID, "renamed", []string{"default/b"}, []string{PermPush}, 777); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = db.GetToken(tok.ID)
@@ -360,8 +360,8 @@ func TestGlobalStats(t *testing.T) {
 		t.Fatalf("empty stats: %+v err=%v", g, err)
 	}
 	c, _ := db.CreateCache("default", "c", true, 40)
-	db.PutChunk("default", "g1", 100, 60, "k1", 1)
-	db.PutChunk("default", "g2", 100, 40, "k2", 1)
+	db.PutChunk(DefaultStorage, "g1", 100, 60, "k1", 1)
+	db.PutChunk(DefaultStorage, "g2", 100, 40, "k2", 1)
 	db.PutPath(c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		&Path{StorePath: "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n", NarHash: "sha256:h", NarSize: 200, Chunks: []string{"g1"}})
 	g, err = db.GlobalStats()
@@ -406,8 +406,8 @@ func TestGetPathNotFound(t *testing.T) {
 
 func TestChunkKeysOrderAndMissing(t *testing.T) {
 	db := openTest(t)
-	db.PutChunk("default", "h1", 10, 5, "k1", 1)
-	db.PutChunk("default", "h2", 20, 15, "k2", 1)
+	db.PutChunk(DefaultStorage, "h1", 10, 5, "k1", 1)
+	db.PutChunk(DefaultStorage, "h2", 20, 15, "k2", 1)
 
 	refs, err := db.ChunkKeys(context.Background(), "default", []string{"h2", "h1"}) // request order != insert order
 	if err != nil {
@@ -435,7 +435,7 @@ func TestBatchingOverBatchVars(t *testing.T) {
 	hashes := make([]string, n)
 	for i := range hashes {
 		hashes[i] = fmt.Sprintf("h%04d", i)
-		if err := db.PutChunk("default", hashes[i], 1, 1, "k", 1); err != nil {
+		if err := db.PutChunk(DefaultStorage, hashes[i], 1, 1, "k", 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -446,7 +446,7 @@ func TestBatchingOverBatchVars(t *testing.T) {
 	if len(miss) != 2 {
 		t.Fatalf("missing = %d, want 2", len(miss))
 	}
-	if err := db.TouchChunks("default", hashes, 12345); err != nil {
+	if err := db.TouchChunks(DefaultStorage, hashes, 12345); err != nil {
 		t.Fatal(err)
 	}
 	var minCreated int64
@@ -468,7 +468,7 @@ func TestBatchingOverBatchVars(t *testing.T) {
 
 func TestTouchChunksEmpty(t *testing.T) {
 	db := openTest(t)
-	if err := db.TouchChunks("default", nil, 1); err != nil {
+	if err := db.TouchChunks(DefaultStorage, nil, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -545,7 +545,7 @@ func TestSearchPathsSortAndPaging(t *testing.T) {
 
 func TestDeleteChunkRowIfBoundary(t *testing.T) {
 	db := openTest(t)
-	db.PutChunk("default", "b", 10, 5, "k", 5000)
+	db.PutChunk(DefaultStorage, "b", 10, 5, "k", 5000)
 	// created == cutoff is protected (strict <)
 	ok, err := db.deleteChunkRowIf("default", "b", 5000)
 	if err != nil || ok {
@@ -592,7 +592,7 @@ func TestEvictPathsOlderThan(t *testing.T) {
 func TestEnforceCapNoops(t *testing.T) {
 	db := openTest(t)
 	c, _ := db.CreateCache("default", "c", true, 40)
-	db.PutChunk("default", "x", 100, 100, "k", 1)
+	db.PutChunk(DefaultStorage, "x", 100, 100, "k", 1)
 	putPathAt(t, db, c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []string{"x"}, 10)
 
 	// cap 0 = unlimited
@@ -619,8 +619,8 @@ func (failDelete) LatencyBound() bool                                 { return f
 
 func TestGCStorageDeleteError(t *testing.T) {
 	db := openTest(t)
-	db.PutChunk("default", "orphan", 10, 5, "k", 100)
-	deleted, _, err := db.GC(context.Background(), failDelete{}, "default", 5000)
+	db.PutChunk(DefaultStorage, "orphan", 10, 5, "k", 100)
+	deleted, _, err := db.GC(context.Background(), failDelete{}, DefaultStorage, 5000)
 	if err == nil || !strings.Contains(err.Error(), "delete fail") {
 		t.Fatalf("GC should surface storage delete error, got %v", err)
 	}
@@ -687,20 +687,20 @@ func TestGCBatchSweep(t *testing.T) {
 	var wantFreed int64
 	for i := range orphans {
 		h := fmt.Sprintf("orph%04d", i)
-		if err := db.PutChunk("default", h, 10, int64(i%7+1), storage.ChunkKey(h), 100); err != nil {
+		if err := db.PutChunk(DefaultStorage, h, 10, int64(i%7+1), storage.ChunkKey(h), 100); err != nil {
 			t.Fatal(err)
 		}
 		m.Put(ctx, storage.ChunkKey(h), nil)
 		wantFreed += int64(i%7 + 1)
 	}
-	db.PutChunk("default", "live", 10, 5, storage.ChunkKey("live"), 100)
-	db.PutChunk("default", "fresh", 10, 5, storage.ChunkKey("fresh"), 9_000)
+	db.PutChunk(DefaultStorage, "live", 10, 5, storage.ChunkKey("live"), 100)
+	db.PutChunk(DefaultStorage, "fresh", 10, 5, storage.ChunkKey("fresh"), 9_000)
 	m.Put(ctx, storage.ChunkKey("live"), nil)
 	m.Put(ctx, storage.ChunkKey("fresh"), nil)
 	c, _ := db.CreateCache("default", "c", true, 40)
 	putPath(t, db, c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []string{"live"})
 
-	deleted, freed, err := db.GC(ctx, m, "default", 5_000)
+	deleted, freed, err := db.GC(ctx, m, DefaultStorage, 5_000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,10 +727,10 @@ func TestGCBatchSweep(t *testing.T) {
 // which). This is the batched form of the GC-vs-push race check.
 func TestDeleteChunkRowsIfSparesRestamped(t *testing.T) {
 	db := openTest(t)
-	db.PutChunk("default", "a", 10, 1, "ka", 100)
-	db.PutChunk("default", "b", 10, 1, "kb", 100)
-	db.PutChunk("default", "c", 10, 1, "kc", 100)
-	if err := db.TouchChunks("default", []string{"b"}, 9_000); err != nil {
+	db.PutChunk(DefaultStorage, "a", 10, 1, "ka", 100)
+	db.PutChunk(DefaultStorage, "b", 10, 1, "kb", 100)
+	db.PutChunk(DefaultStorage, "c", 10, 1, "kc", 100)
+	if err := db.TouchChunks(DefaultStorage, []string{"b"}, 9_000); err != nil {
 		t.Fatal(err)
 	}
 	gone, err := db.deleteChunkRowsIf("default", []string{"a", "b", "c"}, 5_000)
@@ -740,7 +740,7 @@ func TestDeleteChunkRowsIfSparesRestamped(t *testing.T) {
 	if len(gone) != 2 || gone[0] != "a" || gone[1] != "c" {
 		t.Fatalf("gone=%v, want [a c]", gone)
 	}
-	if !db.HasChunk("default", "b") || db.HasChunk("default", "a") || db.HasChunk("default", "c") {
+	if !db.HasChunk(DefaultStorage, "b") || db.HasChunk(DefaultStorage, "a") || db.HasChunk(DefaultStorage, "c") {
 		t.Fatal("wrong rows survived")
 	}
 }
@@ -752,23 +752,23 @@ func TestGCRestampedInBatchSurvives(t *testing.T) {
 	setGCBatch(t, 2)
 	ctx := context.Background()
 	for _, h := range []string{"a", "b", "c", "d"} {
-		db.PutChunk("default", h, 10, 1, "k"+h, 100)
+		db.PutChunk(DefaultStorage, h, 10, 1, "k"+h, 100)
 	}
 	m := &memStore{objs: map[string]bool{"ka": true, "kb": true, "kc": true, "kd": true}}
 	m.onBulk = func(call int, _ []string) error {
 		if call == 1 { // push races in while batch [a b] deletes blobs
-			return db.TouchChunks("default", []string{"c"}, 1<<62)
+			return db.TouchChunks(DefaultStorage, []string{"c"}, 1<<62)
 		}
 		return nil
 	}
-	deleted, freed, err := db.GC(ctx, m, "default", 5_000)
+	deleted, freed, err := db.GC(ctx, m, DefaultStorage, 5_000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if deleted != 3 || freed != 3 {
 		t.Fatalf("deleted=%d freed=%d, want 3/3 (c spared)", deleted, freed)
 	}
-	if !db.HasChunk("default", "c") || db.HasChunk("default", "a") || db.HasChunk("default", "b") || db.HasChunk("default", "d") {
+	if !db.HasChunk(DefaultStorage, "c") || db.HasChunk(DefaultStorage, "a") || db.HasChunk(DefaultStorage, "b") || db.HasChunk(DefaultStorage, "d") {
 		t.Fatal("re-stamped chunk swept or batch-mate spared")
 	}
 	if !m.objs["kc"] {
@@ -782,7 +782,7 @@ func TestGCMidBatchStorageError(t *testing.T) {
 	db := openTest(t)
 	setGCBatch(t, 2)
 	for _, h := range []string{"a", "b", "c", "d"} {
-		db.PutChunk("default", h, 10, 1, "k"+h, 100)
+		db.PutChunk(DefaultStorage, h, 10, 1, "k"+h, 100)
 	}
 	m := &memStore{objs: map[string]bool{"ka": true, "kb": true, "kc": true, "kd": true}}
 	m.onBulk = func(call int, _ []string) error {
@@ -791,7 +791,7 @@ func TestGCMidBatchStorageError(t *testing.T) {
 		}
 		return nil
 	}
-	deleted, freed, err := db.GC(context.Background(), m, "default", 5_000)
+	deleted, freed, err := db.GC(context.Background(), m, DefaultStorage, 5_000)
 	if err == nil || !strings.Contains(err.Error(), "bulk fail") {
 		t.Fatalf("GC should surface bulk delete error, got %v", err)
 	}
@@ -847,7 +847,7 @@ func TestUseAfterClose(t *testing.T) {
 	}
 
 	// writes: closed-channel send recovers into an error
-	if err := db.PutChunk("default", "h", 1, 1, "k", 1); err == nil || err.Error() != "store: closed" {
+	if err := db.PutChunk(DefaultStorage, "h", 1, 1, "k", 1); err == nil || err.Error() != "store: closed" {
 		t.Fatalf("write after close = %v, want store: closed", err)
 	}
 	if _, err := db.CreateCache("default", "x", true, 40); err == nil {
@@ -912,13 +912,13 @@ func TestUseAfterClose(t *testing.T) {
 	if _, err := db.chunkSizes(`SELECT hash, csize FROM chunks`); err == nil {
 		t.Fatal("chunkSizes after close should error")
 	}
-	if _, _, err := db.GC(context.Background(), failDelete{}, "default", 1); err == nil {
+	if _, _, err := db.GC(context.Background(), failDelete{}, DefaultStorage, 1); err == nil {
 		t.Fatal("GC after close should error")
 	}
 	if _, err := db.EnforceGlobalCap(1); err == nil {
 		t.Fatal("EnforceGlobalCap after close should error")
 	}
-	if db.HasChunk("default", "h") {
+	if db.HasChunk(DefaultStorage, "h") {
 		t.Fatal("HasChunk after close should be false")
 	}
 	if _, ok := db.SessionUser("s"); ok {

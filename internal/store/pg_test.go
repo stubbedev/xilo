@@ -80,33 +80,33 @@ func TestPostgres(t *testing.T) {
 	}
 
 	// --- tokens ---
-	secret, tok, err := db.CreateToken(0, "pg-tok", []string{"default/pg-cache"}, []string{"push", "pull"}, 0)
+	secret, tok, err := db.CreateToken(0, "pg-tok", []string{"default/pg-cache"}, []string{PermPush, PermPull}, 0)
 	if err != nil || tok.ID == 0 {
 		t.Fatalf("CreateToken: %+v %v", tok, err)
 	}
-	if !db.Authorize(secret, "default", "pg-cache", "push", now) {
+	if !db.Authorize(secret, "default", "pg-cache", PermPush, now) {
 		t.Fatal("Authorize should pass")
 	}
-	if db.Authorize(secret, "default", "other", "push", now) {
+	if db.Authorize(secret, "default", "other", PermPush, now) {
 		t.Fatal("Authorize wrong cache should fail")
 	}
 	if db.AuthorizeAdmin(secret, now) {
 		t.Fatal("non-admin token must not pass AuthorizeAdmin")
 	}
-	adminSec, _, err := db.CreateToken(0, "pg-admin", nil, []string{"admin"}, 0)
+	adminSec, _, err := db.CreateToken(0, "pg-admin", nil, []string{PermAdmin}, 0)
 	if err != nil || !db.AuthorizeAdmin(adminSec, now) {
 		t.Fatalf("admin token: %v", err)
 	}
-	if err := db.UpdateToken(tok.ID, "renamed", []string{"default/pg-cache"}, []string{"pull"}, 0); err != nil {
+	if err := db.UpdateToken(tok.ID, "renamed", []string{"default/pg-cache"}, []string{PermPull}, 0); err != nil {
 		t.Fatalf("UpdateToken: %v", err)
 	}
-	if db.Authorize(secret, "default", "pg-cache", "push", now) {
+	if db.Authorize(secret, "default", "pg-cache", PermPush, now) {
 		t.Fatal("push should be gone after update")
 	}
 	if err := db.RevokeToken(tok.ID); err != nil {
 		t.Fatalf("RevokeToken: %v", err)
 	}
-	if db.Authorize(secret, "default", "pg-cache", "pull", now) {
+	if db.Authorize(secret, "default", "pg-cache", PermPull, now) {
 		t.Fatal("revoked token still authorizes")
 	}
 	if toks, err := db.ListTokens(); err != nil || len(toks) != 2 {
@@ -114,25 +114,25 @@ func TestPostgres(t *testing.T) {
 	}
 
 	// --- namespaces ---
-	ns2, err := db.EnsureAccount("team", "org")
+	ns2, err := db.EnsureAccount("team", KindOrg)
 	if err != nil || ns2.ID == 0 {
 		t.Fatalf("EnsureNamespace: %+v %v", ns2, err)
 	}
-	if again, err := db.EnsureAccount("team", "org"); err != nil || again.ID != ns2.ID {
+	if again, err := db.EnsureAccount("team", KindOrg); err != nil || again.ID != ns2.ID {
 		t.Fatalf("EnsureNamespace idempotence: %+v %v", again, err)
 	}
 	tc, err := db.CreateCache("team", "pg-cache", true, 40)
 	if err != nil {
 		t.Fatalf("same cache name in second namespace: %v", err)
 	}
-	nsSec, _, err := db.CreateToken(ns2.ID, "team-tok", []string{"pg-cache"}, []string{"pull"}, 0)
+	nsSec, _, err := db.CreateToken(ns2.ID, "team-tok", []string{"pg-cache"}, []string{PermPull}, 0)
 	if err != nil {
 		t.Fatalf("ns token: %v", err)
 	}
-	if !db.Authorize(nsSec, "team", "pg-cache", "pull", now) {
+	if !db.Authorize(nsSec, "team", "pg-cache", PermPull, now) {
 		t.Fatal("ns token should pull in its namespace")
 	}
-	if db.Authorize(nsSec, "default", "pg-cache", "pull", now) {
+	if db.Authorize(nsSec, "default", "pg-cache", PermPull, now) {
 		t.Fatal("ns token must not cross namespaces")
 	}
 	if err := db.DeleteCache(tc.ID); err != nil {
@@ -143,23 +143,23 @@ func TestPostgres(t *testing.T) {
 	}
 
 	// --- chunks + paths ---
-	if err := db.PutChunk("default", "aaa", 100, 50, "chunk/aa/aaa", now); err != nil {
+	if err := db.PutChunk(DefaultStorage, "aaa", 100, 50, "chunk/aa/aaa", now); err != nil {
 		t.Fatalf("PutChunk: %v", err)
 	}
-	if err := db.PutChunk("default", "aaa", 100, 50, "chunk/aa/aaa", now+1); err != nil {
+	if err := db.PutChunk(DefaultStorage, "aaa", 100, 50, "chunk/aa/aaa", now+1); err != nil {
 		t.Fatalf("PutChunk upsert: %v", err)
 	}
-	if err := db.PutChunk("default", "bbb", 200, 90, "chunk/bb/bbb", now); err != nil {
+	if err := db.PutChunk(DefaultStorage, "bbb", 200, 90, "chunk/bb/bbb", now); err != nil {
 		t.Fatalf("PutChunk bbb: %v", err)
 	}
-	if !db.HasChunk("default", "aaa") || db.HasChunk("default", "zzz") {
+	if !db.HasChunk(DefaultStorage, "aaa") || db.HasChunk(DefaultStorage, "zzz") {
 		t.Fatal("HasChunk wrong")
 	}
 	missing, err := db.MissingChunks(context.Background(), "default", []string{"aaa", "zzz"})
 	if err != nil || len(missing) != 1 || missing[0] != "zzz" {
 		t.Fatalf("MissingChunks: %v %v", missing, err)
 	}
-	if err := db.TouchChunks("default", []string{"aaa", "bbb"}, now+100); err != nil {
+	if err := db.TouchChunks(DefaultStorage, []string{"aaa", "bbb"}, now+100); err != nil {
 		t.Fatalf("TouchChunks: %v", err)
 	}
 
@@ -218,7 +218,7 @@ func TestPostgres(t *testing.T) {
 	if db.UsersExist() {
 		t.Fatal("no users should exist yet")
 	}
-	usr, err := db.CreateUser("admin", "", "hash1", "owner")
+	usr, err := db.CreateUser("admin", "", "hash1", RoleOwner)
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestPostgres(t *testing.T) {
 	if n, err := db.EvictCachePathsOlderThan(c.ID, now+9999); err != nil || n.Total() != 1 {
 		t.Fatalf("EvictCachePathsOlderThan: %d %v", n, err)
 	}
-	deleted, freed, err := db.GC(ctx, blob, "default", now+99999)
+	deleted, freed, err := db.GC(ctx, blob, DefaultStorage, now+99999)
 	if err != nil || deleted != 2 || freed != 140 {
 		t.Fatalf("GC: deleted=%d freed=%d %v", deleted, freed, err)
 	}

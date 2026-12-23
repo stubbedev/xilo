@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/narinfo"
 )
 
@@ -170,7 +171,7 @@ func TestUnrecordedKeysAreClaimedByName(t *testing.T) {
 		if got := trustedKeys(t); !slices.Equal(got, others) {
 			t.Fatalf("trusted = %v, want %v", got, others)
 		}
-		if strings.Contains(readNixConf(t), "/c/default/c1 ") {
+		if strings.Contains(readNixConf(t), api.Link(api.RouteBinaryCache, "default", "c1")+" ") {
 			t.Fatal("the substituter survived")
 		}
 	})

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/store"
 )
 
@@ -13,11 +14,11 @@ import (
 //   - Authorization: Bearer <token>   (xilo push client)
 //   - Authorization: Basic <user:tok> (Nix netrc pull → token is the password)
 func extractToken(r *http.Request) string {
-	h := r.Header.Get("Authorization")
+	h := r.Header.Get(api.HeaderAuthorization)
 	if h == "" {
 		return ""
 	}
-	if tok, ok := strings.CutPrefix(h, "Bearer "); ok {
+	if tok, ok := strings.CutPrefix(h, api.BearerPrefix); ok {
 		return strings.TrimSpace(tok)
 	}
 	if enc, ok := strings.CutPrefix(h, "Basic "); ok {
@@ -42,7 +43,7 @@ func (s *Server) requirePush(w http.ResponseWriter, r *http.Request, c *store.Ca
 	if s.openMode() {
 		return true
 	}
-	if s.db.Authorize(extractToken(r), c.Account, c.Name, "push", time.Now().Unix()) {
+	if s.db.Authorize(extractToken(r), c.Account, c.Name, store.PermPush, time.Now().Unix()) {
 		return true
 	}
 	s.metrics.authFailures.Add(1)
@@ -56,7 +57,7 @@ func (s *Server) requirePull(w http.ResponseWriter, r *http.Request, c *store.Ca
 	if c.Public {
 		return true
 	}
-	if s.db.Authorize(extractToken(r), c.Account, c.Name, "pull", time.Now().Unix()) {
+	if s.db.Authorize(extractToken(r), c.Account, c.Name, store.PermPull, time.Now().Unix()) {
 		return true
 	}
 	s.metrics.authFailures.Add(1)
@@ -75,6 +76,6 @@ func (s *Server) openMode() bool {
 }
 
 func unauthorized(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Basic realm="xilo"`)
+	w.Header().Set(api.HeaderWWWAuthenticate, `Basic realm="xilo"`)
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 }

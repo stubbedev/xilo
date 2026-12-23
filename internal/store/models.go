@@ -50,7 +50,7 @@ const cacheCols = `c.id,c.account_id,a.slug,a.status,c.name,c.storage,c.public,c
 // GetCacheByID, ListCaches, ListAccountCaches) treats a cache under a
 // soft-deleted account as absent — public caches serve no token, so a missing
 // filter would keep leaking a deleted account's caches to anonymous pulls.
-const cacheFrom = ` FROM caches c JOIN accounts a ON a.id = c.account_id AND a.status<>'deleted' `
+const cacheFrom = ` FROM caches c JOIN accounts a ON a.id = c.account_id AND a.status<>` + sqlDeleted + ` `
 
 type PathMeta struct {
 	StorePath string
@@ -120,7 +120,7 @@ func (db *DB) AddCache(spec CacheSpec) (*Cache, error) {
 	if err := validCacheSettings(spec.Priority, retention, 0); err != nil {
 		return nil, err
 	}
-	acc, err := db.EnsureAccount(spec.Account, "org")
+	acc, err := db.EnsureAccount(spec.Account, KindOrg)
 	if err != nil {
 		return nil, err
 	}
@@ -642,20 +642,20 @@ func (db *DB) SearchPaths(cacheID int64, q string, limit, offset int, sortKey, s
 	// Explicit column sort wins; otherwise fuzzy rank (when searching) then
 	// recency. Column and direction come from a whitelist — never the query.
 	dir := ` DESC`
-	if sortDir == "asc" {
+	if sortDir == SortAsc {
 		dir = ` ASC`
 	}
 	var order string
 	switch sortKey {
-	case "path":
+	case SortByPath:
 		// Order by the name after "/nix/store/<32-char-hash>-" (char 45) so
 		// the column sorts by package name, not by hash noise.
 		order = `lower(substr(store_path, 45))` + dir
 		rankArgs = nil
-	case "size":
+	case SortBySize:
 		order = `nar_size` + dir + `, accessed DESC`
 		rankArgs = nil
-	case "pulled":
+	case SortByPulled:
 		order = `accessed` + dir
 		rankArgs = nil
 	default:

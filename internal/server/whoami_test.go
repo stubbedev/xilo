@@ -7,30 +7,31 @@ import (
 	"testing"
 
 	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // A token must be able to describe itself: that is the read behind
 // `xilo status`, and the thing that turns an opaque 401 into a diagnosis.
 func TestWhoami(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, nil)
-	acct, err := db.EnsureAccount("acme", "org")
+	acct, err := db.EnsureAccount("acme", store.KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateCache("acme", "web", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	scoped, _, err := db.CreateToken(acct.ID, "ci", []string{"web"}, []string{"push", "manage"}, 0)
+	scoped, _, err := db.CreateToken(acct.ID, "ci", []string{"web"}, []string{store.PermPush, store.PermManage}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _, err := db.CreateToken(0, "root", nil, []string{"admin"}, 0)
+	root, _, err := db.CreateToken(0, "root", nil, []string{store.PermAdmin}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	get := func(tok string) (int, api.WhoamiResp) {
-		resp, body := apiReq(t, ts, http.MethodGet, "/api/v1/whoami", tok, nil)
+		resp, body := apiReq(t, ts, http.MethodGet, api.RouteWhoami, tok, nil)
 		var w api.WhoamiResp
 		json.Unmarshal(body, &w)
 		return resp.StatusCode, w
@@ -44,7 +45,7 @@ func TestWhoami(t *testing.T) {
 		t.Fatalf("scoped whoami = %+v", w)
 	}
 	// "manage" is stored as the three perms it stands for.
-	for _, p := range []string{"create", "configure", "destroy"} {
+	for _, p := range []string{store.PermCreate, store.PermConfigure, store.PermDestroy} {
 		if !slices.Contains(w.Perms, p) {
 			t.Fatalf("manage did not expand: %+v", w.Perms)
 		}
@@ -70,24 +71,24 @@ func TestWhoami(t *testing.T) {
 // the phantom "default" organization on a first CLI command.
 func TestCreateCacheNeedsAnAccount(t *testing.T) {
 	_, db, ts := newTestServerCfg(t, nil)
-	acct, err := db.EnsureAccount("acme", "org")
+	acct, err := db.EnsureAccount("acme", store.KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.CreateCache("acme", "seed", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	admin, _, err := db.CreateToken(0, "root", nil, []string{"admin"}, 0)
+	admin, _, err := db.CreateToken(0, "root", nil, []string{store.PermAdmin}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	creator, _, err := db.CreateToken(acct.ID, "creator", []string{"new"}, []string{"manage"}, 0)
+	creator, _, err := db.CreateToken(acct.ID, "creator", []string{"new"}, []string{store.PermManage}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// An instance-wide token names no account, so it must say which one.
-	resp, _ := apiReq(t, ts, http.MethodPost, "/api/v1/caches", admin, api.CreateCacheReq{Name: "orphan"})
+	resp, _ := apiReq(t, ts, http.MethodPost, api.RouteCaches, admin, api.CreateCacheReq{Name: "orphan"})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("accountless create → %d, want 400", resp.StatusCode)
 	}
@@ -96,7 +97,7 @@ func TestCreateCacheNeedsAnAccount(t *testing.T) {
 	}
 
 	// A scoped token has an account of its own, so a bare name resolves.
-	resp, body := apiReq(t, ts, http.MethodPost, "/api/v1/caches", creator, api.CreateCacheReq{Name: "new"})
+	resp, body := apiReq(t, ts, http.MethodPost, api.RouteCaches, creator, api.CreateCacheReq{Name: "new"})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("scoped create → %d %s", resp.StatusCode, body)
 	}

@@ -7,17 +7,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/bloom"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 func getFilter(t *testing.T, url, token, etag string) (*http.Response, []byte) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
 	}
 	if etag != "" {
-		req.Header.Set("If-None-Match", etag)
+		req.Header.Set(api.HeaderIfNoneMatch, etag)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -37,11 +39,11 @@ func TestChunkFilterServesPresentChunks(t *testing.T) {
 	chunkHash, _, _ := fakeNar(data)
 	pushFake(t, ts, "c", h32, data, "")
 
-	resp, body := getFilter(t, ts.URL+"/c/default/c/api/chunk-filter", "", "")
+	resp, body := getFilter(t, ts.URL+api.Link(api.RouteChunkFilter, "default", "c"), "", "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d %s", resp.StatusCode, body)
 	}
-	if resp.Header.Get("ETag") == "" {
+	if resp.Header.Get(api.HeaderETag) == "" {
 		t.Fatal("no ETag: clients could never revalidate and would re-download every push")
 	}
 	f, err := bloom.Unmarshal(body)
@@ -65,10 +67,10 @@ func TestChunkFilterRevalidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	pushFake(t, ts, "c", h32, []byte("some bytes"), "")
-	url := ts.URL + "/c/default/c/api/chunk-filter"
+	url := ts.URL + api.Link(api.RouteChunkFilter, "default", "c")
 
 	resp, body := getFilter(t, url, "", "")
-	etag := resp.Header.Get("ETag")
+	etag := resp.Header.Get(api.HeaderETag)
 	if resp.StatusCode != http.StatusOK || len(body) == 0 {
 		t.Fatalf("first fetch: %d, %d bytes", resp.StatusCode, len(body))
 	}
@@ -96,13 +98,13 @@ func TestChunkFilterMemoized(t *testing.T) {
 		t.Fatal(err)
 	}
 	pushFake(t, ts, "c", h32, []byte("first"), "")
-	url := ts.URL + "/c/default/c/api/chunk-filter"
+	url := ts.URL + api.Link(api.RouteChunkFilter, "default", "c")
 	resp, first := getFilter(t, url, "", "")
-	etag := resp.Header.Get("ETag")
+	etag := resp.Header.Get(api.HeaderETag)
 
 	pushFake(t, ts, "c", h32b, []byte("second, added after the build"), "")
 	resp, second := getFilter(t, url, "", "")
-	if resp.Header.Get("ETag") != etag || !bytes.Equal(first, second) {
+	if resp.Header.Get(api.HeaderETag) != etag || !bytes.Equal(first, second) {
 		t.Fatal("filter rebuilt inside the TTL; a busy cache would re-download it every push")
 	}
 
@@ -118,7 +120,7 @@ func TestChunkFilterMemoized(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("rebuild: %d", resp.StatusCode)
 	}
-	if resp.Header.Get("ETag") == etag || bytes.Equal(second, third) {
+	if resp.Header.Get(api.HeaderETag) == etag || bytes.Equal(second, third) {
 		t.Fatal("rebuilt filter identical to the stale one; the new chunk was missed")
 	}
 	f, err := bloom.Unmarshal(third)
@@ -139,7 +141,7 @@ func TestChunkFilterNoContentWhenUnfilterable(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.chunkFilters.Store("default", &chunkFilterBody{built: time.Now()}) // body nil
-	resp, body := getFilter(t, ts.URL+"/c/default/c/api/chunk-filter", "", "")
+	resp, body := getFilter(t, ts.URL+api.Link(api.RouteChunkFilter, "default", "c"), "", "")
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", resp.StatusCode)
 	}
@@ -153,7 +155,7 @@ func TestChunkFilterEmptyCache(t *testing.T) {
 	if _, err := db.CreateCache("default", "c", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	resp, body := getFilter(t, ts.URL+"/c/default/c/api/chunk-filter", "", "")
+	resp, body := getFilter(t, ts.URL+api.Link(api.RouteChunkFilter, "default", "c"), "", "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200 with an empty filter", resp.StatusCode)
 	}
@@ -174,9 +176,9 @@ func TestChunkFilterRequiresPush(t *testing.T) {
 	if _, err := db.CreateCache("default", "pub", true, 40); err != nil {
 		t.Fatal(err)
 	}
-	pushTok, _, _ := db.CreateToken(0, "ci", []string{"default/pub"}, []string{"push"}, 0)
-	pullTok, _, _ := db.CreateToken(0, "rd", []string{"default/pub"}, []string{"pull"}, 0)
-	url := ts.URL + "/c/default/pub/api/chunk-filter"
+	pushTok, _, _ := db.CreateToken(0, "ci", []string{"default/pub"}, []string{store.PermPush}, 0)
+	pullTok, _, _ := db.CreateToken(0, "rd", []string{"default/pub"}, []string{store.PermPull}, 0)
+	url := ts.URL + api.Link(api.RouteChunkFilter, "default", "pub")
 
 	if resp, _ := getFilter(t, url, "", ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("anonymous → %d, want 401", resp.StatusCode)
@@ -191,7 +193,7 @@ func TestChunkFilterRequiresPush(t *testing.T) {
 
 func TestChunkFilterUnknownCache(t *testing.T) {
 	_, _, ts := newTestServerCfg(t, nil)
-	if resp, _ := getFilter(t, ts.URL+"/c/default/nope/api/chunk-filter", "", ""); resp.StatusCode != http.StatusNotFound {
+	if resp, _ := getFilter(t, ts.URL+api.Link(api.RouteChunkFilter, "default", "nope"), "", ""); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown cache → %d, want 404", resp.StatusCode)
 	}
 }

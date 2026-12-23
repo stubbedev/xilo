@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/stubbedev/xilo/internal/api"
 	"github.com/stubbedev/xilo/internal/store"
 
 	"github.com/templui/templui/components/table"
@@ -23,8 +24,8 @@ type ConsoleData struct {
 // something — a suspended workspace has nothing to suspend.
 templ statusForm(info OrgInfo, status, icon, label string) {
 	if info.StatusOr() != status {
-		<form method="post" action={ templ.SafeURL("/admin/org/" + info.Account.Slug + "/status") }>
-			<input type="hidden" name="status" value={ status }/>
+		<form method="post" action={ templ.SafeURL(api.Link(RouteOrgStatus, info.Account.Slug)) }>
+			<input type="hidden" name={ FieldStatus } value={ status }/>
 			@RowAction(icon, label, true)
 		</form>
 	}
@@ -58,7 +59,7 @@ templ Console(d ConsoleData) {
 										@table.Cell() {
 											<div class="flex min-w-0 items-center gap-2">
 												@Icon("building-2")
-												<a href={ templ.SafeURL("/admin/org/" + info.Account.Slug) } class="font-medium hover:underline">{ info.Account.Slug }</a>
+												<a href={ templ.SafeURL(api.Link(RouteOrg, info.Account.Slug)) } class="font-medium hover:underline">{ info.Account.Slug }</a>
 												@StatusGlyph(info.Status)
 												@Meta() {
 													{ UsagePhrase(ctx, info) }
@@ -67,9 +68,9 @@ templ Console(d ConsoleData) {
 										}
 										@table.Cell(table.CellProps{Class: "w-40 text-right"}) {
 											@RowActions() {
-												@statusForm(info, "readonly", "circle-pause", T(ctx, "status.makereadonly"))
-												@statusForm(info, "suspended", "circle-slash", T(ctx, "status.suspend"))
-												@statusForm(info, "active", "circle-play", T(ctx, "status.restore"))
+												@statusForm(info, store.StatusReadOnly, "circle-pause", T(ctx, "status.makereadonly"))
+												@statusForm(info, store.StatusSuspended, "circle-slash", T(ctx, "status.suspend"))
+												@statusForm(info, store.StatusActive, "circle-play", T(ctx, "status.restore"))
 											}
 										}
 									}

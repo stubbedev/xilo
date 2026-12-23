@@ -30,7 +30,7 @@ func planned(t *testing.T, db *DB, slug string, p Plan) *Account {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := db.EnsureAccount(slug, "org")
+	a, err := db.EnsureAccount(slug, KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPlanLimitsHoldUnderConcurrency(t *testing.T) {
 	a := planned(t, db, "acme", Plan{MaxCaches: 2, MaxMembers: 3})
 	var users []*User
 	for _, n := range []string{"u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8"} {
-		u, err := db.CreateUser(n, "", "h", "user")
+		u, err := db.CreateUser(n, "", "h", RoleUser)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestPlanLimitsHoldUnderConcurrency(t *testing.T) {
 			} else {
 				wantQuota(t, err, ResourceCaches)
 			}
-			if err := db.SetMember(a.ID, u.ID, "user"); err == nil {
+			if err := db.SetMember(a.ID, u.ID, RoleUser); err == nil {
 				members.Add(1)
 			} else {
 				wantQuota(t, err, ResourceMembers)
@@ -113,18 +113,18 @@ func TestPlanLimitsHoldUnderConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetMember(a.ID, ms[0].UserID, "admin"); err != nil {
+	if err := db.SetMember(a.ID, ms[0].UserID, RoleAdmin); err != nil {
 		t.Fatalf("changing a role in a full organization: %v", err)
 	}
 }
 
 func TestNothingAttachesToADeletedAccount(t *testing.T) {
 	db := openTest(t)
-	u, err := db.CreateUser("mallory", "", "h", "user")
+	u, err := db.CreateUser("mallory", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := db.EnsureAccount("acme", "org")
+	a, err := db.EnsureAccount("acme", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,9 +135,9 @@ func TestNothingAttachesToADeletedAccount(t *testing.T) {
 	if err := db.DeleteOrg(a.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, tokenErr := db.CreateToken(a.ID, "t", []string{"c"}, []string{"push"}, 0)
+	_, _, tokenErr := db.CreateToken(a.ID, "t", []string{"c"}, []string{PermPush}, 0)
 	for what, err := range map[string]error{
-		"member": db.SetMember(a.ID, u.ID, "admin"),
+		"member": db.SetMember(a.ID, u.ID, RoleAdmin),
 		"token":  tokenErr,
 		"path":   db.PutPath(c.ID, hashA, sized(hashA, 1)),
 		"delete": db.DeleteOrg(a.ID),
@@ -150,11 +150,11 @@ func TestNothingAttachesToADeletedAccount(t *testing.T) {
 
 func TestARevivedNameStartsEmpty(t *testing.T) {
 	db := openTest(t)
-	u, err := db.CreateUser("mallory", "", "h", "user")
+	u, err := db.CreateUser("mallory", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := db.EnsureAccount("acme", "org")
+	a, err := db.EnsureAccount("acme", KindOrg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestARevivedNameStartsEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	owner, err := db.CreateUser("owner", "", "h", "user")
+	owner, err := db.CreateUser("owner", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestARevivedNameStartsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(members) != 1 || members[0].UserID != owner.ID || members[0].Role != "owner" || len(tokens) != 0 {
+	if len(members) != 1 || members[0].UserID != owner.ID || members[0].Role != RoleOwner || len(tokens) != 0 {
 		t.Fatalf("members %+v, tokens %+v", members, tokens)
 	}
 }
@@ -210,16 +210,16 @@ func TestTokensDieWithTheirCache(t *testing.T) {
 			}
 			dead := map[string]string{}
 			for scope, id := range map[string]int64{"main": c.AccountID, slug + "/main": 0} {
-				secret, _, err := db.CreateToken(id, "t", []string{scope}, []string{"pull"}, 0)
+				secret, _, err := db.CreateToken(id, "t", []string{scope}, []string{PermPull}, 0)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !db.Authorize(secret, slug, "main", "pull", now) {
+				if !db.Authorize(secret, slug, "main", PermPull, now) {
 					t.Fatalf("%s does not work to begin with", scope)
 				}
 				dead[scope] = secret
 			}
-			alive, _, err := db.CreateToken(0, "t", []string{"axb" + name + "/main"}, []string{"pull"}, 0)
+			alive, _, err := db.CreateToken(0, "t", []string{"axb" + name + "/main"}, []string{PermPull}, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -230,11 +230,11 @@ func TestTokensDieWithTheirCache(t *testing.T) {
 				t.Fatal(err)
 			}
 			for scope, secret := range dead {
-				if db.Authorize(secret, slug, "main", "pull", now) {
+				if db.Authorize(secret, slug, "main", PermPull, now) {
 					t.Errorf("token for %s opens the new cache of that name", scope)
 				}
 			}
-			if !db.Authorize(alive, "axb"+name, "main", "pull", now) {
+			if !db.Authorize(alive, "axb"+name, "main", PermPull, now) {
 				t.Error("a token for another account was revoked")
 			}
 		})
@@ -243,11 +243,11 @@ func TestTokensDieWithTheirCache(t *testing.T) {
 
 func TestCreateOrgDoesNotJoin(t *testing.T) {
 	db := openTest(t)
-	first, err := db.CreateUser("first", "", "h", "user")
+	first, err := db.CreateUser("first", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := db.CreateUser("second", "", "h", "user")
+	second, err := db.CreateUser("second", "", "h", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestCreateOrgDoesNotJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := db.GetAccount("acme")
-	if err != nil || got.PlanID != plan.ID || db.MemberRole(a.ID, first.ID) != "owner" {
+	if err != nil || got.PlanID != plan.ID || db.MemberRole(a.ID, first.ID) != RoleOwner {
 		t.Fatalf("account %+v, %v", got, err)
 	}
 	for slug, want := range map[string]error{"acme": ErrNameTaken, "first": ErrNameTaken, "Bad Name": ErrBadSlug, "a,b": ErrBadSlug, "": ErrBadSlug} {
@@ -279,7 +279,7 @@ func TestSignUpIsWholeOrNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.EnsureAccount("taken", "org"); err != nil {
+	if _, err := db.EnsureAccount("taken", KindOrg); err != nil {
 		t.Fatal(err)
 	}
 	in := Signup{Name: "alice", Email: "a@x.test", PassHash: "h", Status: StatusPending, PlanID: plan.ID, Org: "taken"}
@@ -296,7 +296,7 @@ func TestSignUpIsWholeOrNothing(t *testing.T) {
 	}
 	for _, slug := range []string{"alice", "alices"} {
 		a, err := db.GetAccount(slug)
-		if err != nil || a.PlanID != plan.ID || db.MemberRole(a.ID, u.ID) != "owner" {
+		if err != nil || a.PlanID != plan.ID || db.MemberRole(a.ID, u.ID) != RoleOwner {
 			t.Errorf("%s: %+v, %v", slug, a, err)
 		}
 	}
@@ -304,7 +304,7 @@ func TestSignUpIsWholeOrNothing(t *testing.T) {
 
 func TestReplaceUserPassword(t *testing.T) {
 	db := openTest(t)
-	u, err := db.CreateUser("alice", "", "one", "user")
+	u, err := db.CreateUser("alice", "", "one", RoleUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,15 +333,15 @@ func TestTokenNamesArePrintable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, tok, err := db.CreateToken(c.AccountID, "ci – büro 1", []string{"c"}, []string{"pull"}, 0)
+	_, tok, err := db.CreateToken(c.AccountID, "ci – büro 1", []string{"c"}, []string{PermPull}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"a\nb", "\x1b[2J", "a\x00", "a\u202eb", "\xff", strings.Repeat("a", 129)} {
-		if _, _, err := db.CreateToken(c.AccountID, name, []string{"c"}, []string{"pull"}, 0); !errors.Is(err, ErrBadTokenName) {
+		if _, _, err := db.CreateToken(c.AccountID, name, []string{"c"}, []string{PermPull}, 0); !errors.Is(err, ErrBadTokenName) {
 			t.Errorf("create %q: %v", name, err)
 		}
-		if err := db.UpdateToken(tok.ID, name, []string{"c"}, []string{"pull"}, 0); !errors.Is(err, ErrBadTokenName) {
+		if err := db.UpdateToken(tok.ID, name, []string{"c"}, []string{PermPull}, 0); !errors.Is(err, ErrBadTokenName) {
 			t.Errorf("rename to %q: %v", name, err)
 		}
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/stubbedev/xilo/internal/api"
 )
 
 // attemptLimiter throttles password attempts per key: the client's network
@@ -116,7 +118,7 @@ func (s *Server) clientIP(r *http.Request) string {
 	if err != nil || !slices.ContainsFunc(s.cfg.ProxyNetworks(), func(p netip.Prefix) bool { return p.Contains(peer.Unmap().WithZone("")) }) {
 		return host
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+	if xff := r.Header.Get(api.HeaderForwardedFor); xff != "" {
 		parts := strings.Split(xff, ",")
 		// The entry our own proxy wrote sits hops from the right.
 		if idx := len(parts) - hops; idx >= 0 && idx < len(parts) {
@@ -127,7 +129,7 @@ func (s *Server) clientIP(r *http.Request) string {
 	}
 	// Fallback: X-Real-IP, which the trusted proxy must OVERWRITE (not pass
 	// through) for this to be safe. Single-valued, so it can't be hop-indexed.
-	if ip, ok := forwardedAddr(r.Header.Get("X-Real-Ip")); ok {
+	if ip, ok := forwardedAddr(r.Header.Get(api.HeaderRealIP)); ok {
 		return ip
 	}
 	return host
