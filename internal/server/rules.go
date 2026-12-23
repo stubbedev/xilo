@@ -14,17 +14,11 @@ import (
 // restart. Each of these has exactly one enforcement site — a rule the UI can
 // set but nothing consults is worse than no rule at all.
 const (
-	settingDefaultPlan = "default_plan"      // plan a signup lands on
-	settingCacheRetain = "default_retention" // seconds a new cache keeps a path
-	settingMaxTokenTTL = "max_token_ttl"     // seconds, the longest a token may live
+	settingDefaultPlan = "default_plan"  // plan a signup lands on
+	settingMaxTokenTTL = "max_token_ttl" // seconds, the longest a token may live
 )
 
 func (s *Server) instanceCap() int64 { return s.db.InstanceCap(s.cfg.Limits.TotalBytes()) }
-
-// defaultRetention is the retention a new cache starts with when its creator
-// names none, so an instance can promise "nothing older than 90 days" without
-// asking every tenant to set it.
-func (s *Server) defaultRetention() int64 { return s.db.SettingInt(settingCacheRetain) }
 
 // capTokenExpiry holds a token's expiry inside the instance's maximum: a
 // never-expiring token on a service someone pays for is a key left in a door.
@@ -66,10 +60,10 @@ func (s *Server) handleInstanceRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for key, secs := range map[string]int64{
-		store.SettingInstanceCap: formValueOrZero(formBytes(r, "instance_cap")),
-		settingCacheRetain:       formValueOrZero(formSeconds(r, "default_retention")),
-		settingMaxTokenTTL:       formValueOrZero(formSeconds(r, "max_token_ttl")),
-		settingDefaultPlan:       formInt(r, "default_plan"),
+		store.SettingInstanceCap:    formValueOrZero(formBytes(r, "instance_cap")),
+		store.SettingCacheRetention: formValueOrZero(formSeconds(r, "default_retention")),
+		settingMaxTokenTTL:          formValueOrZero(formSeconds(r, "max_token_ttl")),
+		settingDefaultPlan:          formInt(r, "default_plan"),
 	} {
 		if err := s.db.SetSetting(key, strconv.FormatInt(secs, 10)); err != nil {
 			uiError(w, r, err)

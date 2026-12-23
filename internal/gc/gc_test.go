@@ -97,7 +97,7 @@ func (f *fixture) addPath(t *testing.T, i int, csize int64, accessedOffset int64
 	if err := f.db.PutPath(f.cache.ID, storeHash(i), p); err != nil {
 		t.Fatal(err)
 	}
-	f.db.TouchPath(f.cache.ID, storeHash(i), f.t0+accessedOffset, 0)
+	f.db.TouchPaths(f.cache.ID, []string{storeHash(i)}, f.t0+accessedOffset, 0)
 }
 
 func (f *fixture) present(t *testing.T) []int {
@@ -268,5 +268,16 @@ func TestRunAboveTheFreeSpaceFloorEvictsNothing(t *testing.T) {
 	st := spaceStorage{memStorage: newMem(), space: storage.Space{Total: 10000, Free: 1000}}
 	if res := sweepAt(t, f, map[string]storage.Storage{"default": st}, Sweep{Policy: config.GCPolicy{MinFree: floor}}, f.t0+10); res.Evicted != 0 {
 		t.Fatalf("evicted %d above the floor", res.Evicted)
+	}
+}
+
+func TestRetentionNeverOverflows(t *testing.T) {
+	for seconds, want := range map[int64]time.Duration{
+		1: time.Second, store.MaxRetention: time.Duration(store.MaxRetention) * time.Second,
+		293 * 365 * 86400: time.Duration(store.MaxRetention) * time.Second, 1<<63 - 1: time.Duration(store.MaxRetention) * time.Second,
+	} {
+		if got := retentionPeriod(seconds); got != want || got <= 0 {
+			t.Errorf("%d seconds = %s, want %s", seconds, got, want)
+		}
 	}
 }

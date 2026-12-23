@@ -38,6 +38,10 @@ func hotQueries(t *testing.T, db *DB) []hotQuery {
 		{"live token", liveTokenQuery, [][]any{{db.HashToken("one")}, {db.HashToken("two")}, {db.HashToken("three")}}, false},
 		{"user accounts", userAccountsQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, true},
 		{"owned accounts", ownedAccountsQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, true},
+		{"account plan", accountPlanQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, false},
+		{"logical bytes", accountLogicalQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, false},
+		{"count caches", countCachesQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, false},
+		{"count members", countMembersQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, false},
 	}
 }
 
@@ -84,6 +88,18 @@ func TestHotQueriesSearchAnIndex(t *testing.T) {
 				t.Errorf("%s: plan step %q is not an index search (plan %q)", q.name, step, plan)
 			}
 		}
+	}
+}
+
+func TestTouchFindsPathsByHash(t *testing.T) {
+	_, conn := openHotQueryConn(t)
+	var id, parent, notused int
+	var plan string
+	if err := conn.QueryRowContext(t.Context(), `EXPLAIN QUERY PLAN `+touchPathsQuery(2), 1, 1, 1, "a", "b").Scan(&id, &parent, &notused, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan, "(cache_id=? AND store_hash=?)") {
+		t.Fatalf("plan %q does not look the paths up by hash", plan)
 	}
 }
 

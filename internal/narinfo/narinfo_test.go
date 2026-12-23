@@ -225,6 +225,13 @@ func TestValidStorePathRejectsInjection(t *testing.T) {
 			t.Errorf("ValidStorePath(%q) = true, want false", bad)
 		}
 	}
+	hash := strings.Repeat("0", storeHashLen) + "-"
+	if !ValidStoreName(hash + strings.Repeat("n", maxStoreName)) {
+		t.Error("the longest name nix allows was refused")
+	}
+	if ValidStoreName(hash + strings.Repeat("n", maxStoreName+1)) {
+		t.Error("a name longer than nix allows was accepted")
+	}
 	if !ValidStoreName("00000000000000000000000000000000-foo") {
 		t.Fatal("ValidStoreName rejected a valid base name")
 	}

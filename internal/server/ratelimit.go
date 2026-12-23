@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -89,11 +90,10 @@ func limiterKey(ip string) string {
 }
 
 // clientIP extracts the real client IP for rate limiting and activities.
-// Forwarding headers are honored only when the direct peer is a loopback or
-// private address — i.e. a reverse proxy colocated with xilo, the default
-// deployment. A client connecting directly from a public address can't forge
-// its IP: its peer is public, so its headers are ignored and rate limiting
-// keys on the real socket peer.
+// Forwarding headers are honored only when the direct peer is in one of the
+// proxy networks (trusted_proxies, by default every local one: a reverse proxy
+// colocated with xilo). A client connecting directly from elsewhere can't forge
+// its IP: its headers are ignored and rate limiting keys on the socket peer.
 //
 // The trusted proxy APPENDS the real client as the Nth-from-last entry of
 // X-Forwarded-For (nginx's proxy_add_x_forwarded_for and equivalents), so we
@@ -112,23 +112,35 @@ func (s *Server) clientIP(r *http.Request) string {
 	if hops == 0 {
 		hops = 1 // default: one colocated reverse proxy
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || (!ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast()) {
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !slices.ContainsFunc(s.cfg.ProxyNetworks(), func(p netip.Prefix) bool { return p.Contains(peer.Unmap().WithZone("")) }) {
 		return host
 	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
 		// The entry our own proxy wrote sits hops from the right.
 		if idx := len(parts) - hops; idx >= 0 && idx < len(parts) {
-			if v := strings.TrimSpace(parts[idx]); v != "" {
-				return v
+			if ip, ok := forwardedAddr(parts[idx]); ok {
+				return ip
 			}
 		}
 	}
 	// Fallback: X-Real-IP, which the trusted proxy must OVERWRITE (not pass
 	// through) for this to be safe. Single-valued, so it can't be hop-indexed.
-	if xr := strings.TrimSpace(r.Header.Get("X-Real-Ip")); xr != "" {
-		return xr
+	if ip, ok := forwardedAddr(r.Header.Get("X-Real-Ip")); ok {
+		return ip
 	}
 	return host
+}
+
+// forwardedAddr reads one forwarded entry, which some proxies write with a port.
+func forwardedAddr(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if addr, err := netip.ParseAddr(v); err == nil {
+		return addr.String(), true
+	}
+	if ap, err := netip.ParseAddrPort(v); err == nil {
+		return ap.Addr().String(), true
+	}
+	return "", false
 }

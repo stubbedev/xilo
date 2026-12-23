@@ -70,50 +70,80 @@ func (db *DB) CreateUser(name, email, passHash, role string) (*User, error) {
 	return db.createUser(name, email, passHash, role, "active")
 }
 
-// CreatePendingUser is CreateUser for self-registration awaiting approval.
-func (db *DB) CreatePendingUser(name, email, passHash string) (*User, error) {
-	return db.createUser(name, email, passHash, "user", "pending")
+// Signup is a self-registration: the user, their own account on the chosen plan
+// (0 = none), and an organization of theirs when Org names one.
+type Signup struct {
+	Name, Email, PassHash string
+	Status                string
+	PlanID                int64
+	Org                   string
+}
+
+// SignUp stores a registration whole or not at all, so nobody ends up outside
+// the plan they signed up for.
+func (db *DB) SignUp(in Signup) (*User, error) {
+	u := &User{Name: in.Name, Email: in.Email, PassHash: in.PassHash, Role: "user", Status: in.Status, Created: time.Now().Unix()}
+	err := db.write(func(tx *sql.Tx) error {
+		workspace, err := insertUser(tx, u)
+		if err != nil {
+			return err
+		}
+		if err := setAccountPlan(tx, workspace, in.PlanID); err != nil {
+			return err
+		}
+		if in.Org == "" {
+			return nil
+		}
+		return createOrg(tx, &Account{Slug: in.Org, Kind: "org", Created: u.Created}, u.ID, in.PlanID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return db.GetUser(u.ID)
 }
 
 func (db *DB) createUser(name, email, passHash, role, status string) (*User, error) {
-	if !ValidSlug(name) {
-		return nil, errors.New("invalid username (lowercase letters, digits, - and _)")
-	}
 	u := &User{Name: name, Email: email, PassHash: passHash, Role: role, Status: status, Created: time.Now().Unix()}
 	err := db.write(func(tx *sql.Tx) error {
-		var taken int
-		if err := tx.QueryRow(`SELECT 1 FROM accounts WHERE slug=?`, name).Scan(&taken); err == nil {
-			return ErrNameTaken
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		var email any
-		if u.Email != "" {
-			email = u.Email
-		}
-		if err := tx.QueryRow(
-			`INSERT INTO users (username,email,password_hash,role,status,created) VALUES (?,?,?,?,?,?) RETURNING id`,
-			u.Name, email, u.PassHash, u.Role, u.Status, u.Created).Scan(&u.ID); err != nil {
-			return err
-		}
-		// A superadmin administers organizations; it is not in one. Everyone
-		// else gets a workspace of their own, named after them, which is what
-		// their caches hang off.
-		if u.Role == RoleSuperadmin {
-			return nil
-		}
-		var accID int64
-		if err := tx.QueryRow(`INSERT INTO accounts (slug, kind, created) VALUES (?,?,?) RETURNING id`,
-			u.Name, "org", u.Created).Scan(&accID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,'owner')`, accID, u.ID)
+		_, err := insertUser(tx, u)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return db.GetUser(u.ID)
+}
+
+// insertUser returns the id of the account that came with the user, 0 for a
+// superadmin: that role administers organizations and is not in one. Everyone
+// else gets a workspace named after them, which is what their caches hang off.
+func insertUser(tx *sql.Tx, u *User) (workspace int64, err error) {
+	if !ValidSlug(u.Name) {
+		return 0, errors.New("invalid username (lowercase letters, digits, - and _)")
+	}
+	var taken int
+	if err := tx.QueryRow(`SELECT 1 FROM accounts WHERE slug=?`, u.Name).Scan(&taken); err == nil {
+		return 0, ErrNameTaken
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	var email any
+	if u.Email != "" {
+		email = u.Email
+	}
+	if err := tx.QueryRow(
+		`INSERT INTO users (username,email,password_hash,role,status,created) VALUES (?,?,?,?,?,?) RETURNING id`,
+		u.Name, email, u.PassHash, u.Role, u.Status, u.Created).Scan(&u.ID); err != nil {
+		return 0, err
+	}
+	if u.Role == RoleSuperadmin {
+		return 0, nil
+	}
+	if err := tx.QueryRow(`INSERT INTO accounts (slug, kind, created) VALUES (?,?,?) RETURNING id`,
+		u.Name, "org", u.Created).Scan(&workspace); err != nil {
+		return 0, err
+	}
+	return workspace, makeOwner(tx, workspace, u.ID)
 }
 
 // GetUser resolves a live user; a soft-deleted one reads as ErrNotFound. The
@@ -177,6 +207,51 @@ func (db *DB) SetUserPassword(id int64, passHash string) error {
 		_, err := tx.Exec(`UPDATE users SET password_hash=? WHERE id=?`, passHash, id)
 		return err
 	})
+}
+
+// ErrPasswordChanged refuses a change authorized by a password that is no
+// longer the current one.
+var ErrPasswordChanged = errors.New("the password was changed meanwhile")
+
+// ReplaceUserPassword changes a password only while it is still the one the
+// request was checked against.
+func (db *DB) ReplaceUserPassword(id int64, currentHash, newHash string) error {
+	return db.write(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE users SET password_hash=? WHERE id=? AND password_hash=?`, newHash, id, currentHash)
+		if err != nil {
+			return fmt.Errorf("replace the password of user %d: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("replace the password of user %d: %w", id, err)
+		}
+		if n == 0 {
+			return ErrPasswordChanged
+		}
+		return nil
+	})
+}
+
+// bcrypt ignores what follows its 72nd byte.
+const (
+	MinPassword = 8
+	MaxPassword = 72
+)
+
+var (
+	ErrPasswordShort = fmt.Errorf("passwords need at least %d characters", MinPassword)
+	ErrPasswordLong  = fmt.Errorf("passwords are at most %d bytes", MaxPassword)
+)
+
+// ValidPassword is the rule every new password goes through.
+func ValidPassword(pw string) error {
+	switch {
+	case len(pw) < MinPassword:
+		return ErrPasswordShort
+	case len(pw) > MaxPassword:
+		return ErrPasswordLong
+	}
+	return nil
 }
 
 // SetUserStatus flips approval state ("active" | "pending").

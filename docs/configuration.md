@@ -21,7 +21,13 @@ file, `environmentFile` feeds the environment.
    the home-manager module writes)
 4. `/etc/xilo/xilo.yaml`
 
-A missing file is not an error. Every key is optional;
+Having none of them is not an error, but a file named with `--config` or
+`XILO_CONFIG` has to exist. Commands run on the server read the same file. A
+`./xilo.yaml`, or a `./data` from the default `data_dir`, that belongs to
+another user is refused unless you name it (`--config`, `XILO_CONFIG` or
+`XILO_DATA_DIR`), so a file left in a shared directory cannot redirect them.
+
+A key xilo does not know is logged at startup and ignored. Every key is optional;
 [`xilo.example.yaml`](../xilo.example.yaml) is the annotated reference with all
 defaults, and [`schemas/xilo.schema.json`](../schemas/xilo.schema.json) is
 referenced by a `yaml-language-server` modeline for editor completion. A
@@ -57,6 +63,7 @@ Keys worth knowing beyond that:
 | `security.skip_upload_verify` | `false` | skips reassembly verification on push |
 | `security.allow_open_bootstrap` | `false` | anonymous push until the first token exists |
 | `trusted_proxy_hops` | `0` | proxy hops trusted for the client IP |
+| `trusted_proxies` | loopback, private and link-local | networks whose forwarding headers are believed |
 | `database.salt` | empty | encrypts signing keys and TOTP secrets at rest; must never change once set |
 | `fsck.interval` | off | background check of every chunk row against its blob; empty disables it |
 | `fsck.content` | `false` | re-hash every blob instead of only confirming it exists (reads the whole store) |
@@ -84,6 +91,14 @@ container deployments:
 | `XILO_S3_ACCESS_KEY` | `storage.s3.access_key` |
 | `XILO_S3_SECRET_KEY` | `storage.s3.secret_key` |
 | `XILO_S3_INSECURE` | `storage.s3.insecure` (`true`/`1` enables; cannot turn a YAML `true` off) |
+| `XILO_STORAGE_<NAME>_S3_ACCESS_KEY` | `storages.<name>.s3.access_key` |
+| `XILO_STORAGE_<NAME>_S3_SECRET_KEY` | `storages.<name>.s3.secret_key` |
+
+`<NAME>` is the storage's name in upper case with `-` written as `_`:
+`storages.cold-tier` reads `XILO_STORAGE_COLD_TIER_S3_SECRET_KEY`.
+
+`XILO_ADMIN_PASSWORD` seeds the first user only and takes 8 to 72 bytes; once
+the instance has users it is ignored, with a line in the log.
 
 The client CLI reads its own set: `XILO_URL`, `XILO_TOKEN`, `XILO_CACHE`,
 `XILO_CACHE_DIR`, `XILO_EXTERNAL_DUMP`.
@@ -96,7 +111,7 @@ For systemd (`services.xilo.environmentFile`) or Docker (`--env-file`, compose
 
 ```ini
 # /run/secrets/xilo.env
-XILO_ADMIN_PASSWORD=change-me
+XILO_ADMIN_PASSWORD=<8 to 72 bytes of your own>
 XILO_SALT=a-long-random-string-never-changed-once-set
 
 # Only for the S3 backend:
@@ -264,3 +279,10 @@ private address, which needs no configuration in the usual colocated setup. For
 chained proxies set `trusted_proxy_hops` to the number of hops in front of xilo
 (each must append to `X-Forwarded-For` rather than overwrite it); `-1` disables
 proxy trust and keys on the socket peer instead.
+
+On a network shared with machines you do not control, list the proxy's address
+or network, so that nobody else there can name its own IP:
+
+```yaml
+trusted_proxies: ["127.0.0.1", "172.18.0.0/16"]
+```

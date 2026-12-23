@@ -1,7 +1,10 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/stubbedev/xilo/master/schemas/xilo.schema.json
 # Example xilo config. Copy to xilo.yaml and edit. All fields are optional;
 # shown values are the defaults. Secrets can also come from env
-# (XILO_ADMIN_PASSWORD, XILO_S3_ACCESS_KEY, XILO_S3_SECRET_KEY), and the whole
+# (XILO_ADMIN_PASSWORD, XILO_SALT, XILO_DATABASE_URL, XILO_SMTP_PASSWORD,
+# XILO_S3_ACCESS_KEY, XILO_S3_SECRET_KEY, and XILO_STORAGE_<NAME>_S3_ACCESS_KEY /
+# XILO_STORAGE_<NAME>_S3_SECRET_KEY for a backend under `storages`, its name
+# in upper case with - as _), and the whole
 # S3 block from XILO_S3_ENDPOINT / XILO_S3_BUCKET / XILO_S3_REGION /
 # XILO_S3_INSECURE — setting XILO_S3_BUCKET selects the s3 backend, so a
 # Docker deployment needs no config file at all.
@@ -11,7 +14,8 @@ base_url: "http://localhost:8080" # use https://… in production so session coo
 data_dir: "./data"
 
 admin:
-  # Bootstraps the admin account on first run (bcrypt-hashed into the DB).
+  # Bootstraps the admin account on first run (bcrypt-hashed into the DB), 8 to
+  # 72 bytes.
   # Set via XILO_ADMIN_PASSWORD in production. After the first run you can change
   # it and enable TOTP 2FA from the dashboard Settings page; this value is then
   # ignored (a stale env var can't reset the account).

@@ -21,6 +21,7 @@ const StoreDir = "/nix/store"
 // push inject extra header lines into every served narinfo.
 const (
 	storeHashLen   = 32
+	maxStoreName   = 211 // nix's own limit
 	storeNameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-._?="
 )
 
@@ -34,7 +35,7 @@ func ValidStorePath(s string) bool {
 // (hash-name, no /nix/store prefix), as used for References and Deriver.
 func ValidStoreName(s string) bool {
 	hash, name, ok := strings.Cut(s, "-")
-	return ok && ValidStoreHash(hash) && name != "" && onlyBytesOf(name, storeNameChars)
+	return ok && ValidStoreHash(hash) && name != "" && len(name) <= maxStoreName && onlyBytesOf(name, storeNameChars)
 }
 
 // ValidStoreHash reports whether s is the hash part of a store path.

@@ -98,7 +98,7 @@ func enforceCaches(db *store.DB, globalRetention time.Duration, now time.Time, e
 	for _, c := range caches {
 		ret := globalRetention
 		if c.Retention > 0 {
-			ret = time.Duration(c.Retention) * time.Second
+			ret = retentionPeriod(c.Retention)
 		}
 		if lim := ceilings[c.AccountID]; lim > 0 && (ret == 0 || ret > lim) {
 			ret = lim
@@ -131,7 +131,13 @@ func retentionCeiling(db *store.DB, accountID int64) (time.Duration, error) {
 	if plan == nil || plan.MaxRetention <= 0 {
 		return 0, nil
 	}
-	return time.Duration(plan.MaxRetention) * time.Second, nil
+	return retentionPeriod(plan.MaxRetention), nil
+}
+
+// retentionPeriod holds what is stored to the range a Duration can carry: an
+// overflow turns negative and would evict everything.
+func retentionPeriod(seconds int64) time.Duration {
+	return time.Duration(min(seconds, store.MaxRetention)) * time.Second
 }
 
 func keepFloor(db *store.DB, name string, st storage.Storage, floor config.FreeFloor, evicted store.Evicted) error {

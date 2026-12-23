@@ -187,7 +187,7 @@ func TestPostgres(t *testing.T) {
 	if err != nil || keys[0].Key != "chunk/aa/aaa" {
 		t.Fatalf("ChunkKeys: %v %v", keys, err)
 	}
-	db.TouchPath(c.ID, "00000000000000000000000000000000", now+7200, 60)
+	db.TouchPaths(c.ID, []string{"00000000000000000000000000000000"}, now+7200, 60)
 
 	// --- search (fuzzy + rank + sort paths hit instr/COLLATE replacements) ---
 	for _, q := range []string{"", "hello", "HELLO", "hlo"} {

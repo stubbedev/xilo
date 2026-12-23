@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -84,14 +85,42 @@ func ValidCacheName(s string) bool {
 
 var ErrBadCacheName = errors.New("cache names are 1 to 64 letters, digits, '-', '_' or '.', and do not start with '-' or '.'")
 
+// Limits says whether a write is held to the account's plan.
+type Limits int
+
+const (
+	NoLimits Limits = iota // the instance's own administration
+	PlanLimits
+)
+
+type CacheSpec struct {
+	Account  string
+	Name     string
+	Storage  string
+	Public   bool
+	Priority int
+	Limits   Limits
+}
+
+// CreateCache creates a cache on the default storage, outside any plan.
 func (db *DB) CreateCache(account, name string, public bool, priority int) (*Cache, error) {
+	return db.AddCache(CacheSpec{Account: account, Name: name, Storage: DefaultStorage, Public: public, Priority: priority})
+}
+
+// AddCache creates a cache, and its account when that is missing. The cache
+// starts with the instance's default retention.
+func (db *DB) AddCache(spec CacheSpec) (*Cache, error) {
 	if db.keyHost == "" {
 		return nil, errKeyHostUnset
 	}
-	if !ValidCacheName(name) {
+	if !ValidCacheName(spec.Name) {
 		return nil, ErrBadCacheName
 	}
-	acc, err := db.EnsureAccount(account, "org")
+	retention := min(db.SettingInt(SettingCacheRetention), MaxRetention)
+	if err := validCacheSettings(spec.Priority, retention, 0); err != nil {
+		return nil, err
+	}
+	acc, err := db.EnsureAccount(spec.Account, "org")
 	if err != nil {
 		return nil, err
 	}
@@ -102,23 +131,23 @@ func (db *DB) CreateCache(account, name string, public bool, priority int) (*Cac
 	c := &Cache{
 		AccountID: acc.ID,
 		Account:   acc.Slug,
-		Name:      name,
-		// Named explicitly, and inserted explicitly below, so the returned
-		// struct can't disagree with the row: a caller that used this Cache for
-		// storage lookups with Storage empty would silently resolve to the
-		// default backend even after the cache was moved elsewhere.
-		Storage:  DefaultStorage,
-		Public:   public,
-		Priority: priority,
-		PubKey:   narinfo.PublicKeyString(narinfo.CacheKeyName(db.keyHost, acc.Slug, name, 1), pub),
-		PrivKey:  priv,
-		Created:  time.Now().Unix(),
+		Name:      spec.Name,
+		Storage:   spec.Storage,
+		Public:    spec.Public,
+		Priority:  spec.Priority,
+		Retention: retention,
+		PubKey:    narinfo.PublicKeyString(narinfo.CacheKeyName(db.keyHost, acc.Slug, spec.Name, 1), pub),
+		PrivKey:   priv,
+		Created:   time.Now().Unix(),
 	}
 	sealed, err := db.seal(c.PrivKey)
 	if err != nil {
 		return nil, err
 	}
 	err = db.write(func(tx *sql.Tx) error {
+		if err := lockAccount(tx, c.AccountID); err != nil {
+			return err
+		}
 		// Check the name before inserting, the way createUser does: the bare
 		// UNIQUE violation is driver-specific text with no sentinel to match,
 		// so the admin UI could only ever have shown it raw.
@@ -131,11 +160,16 @@ func (db *DB) CreateCache(account, name string, public bool, priority int) (*Cac
 		if err := tx.QueryRow(`SELECT status FROM accounts WHERE id=?`, c.AccountID).Scan(&c.Status); err != nil {
 			return fmt.Errorf("account %d status: %w", c.AccountID, err)
 		}
+		if spec.Limits == PlanLimits {
+			if err := checkQuota(context.Background(), tx, c.AccountID, ResourceCaches, 1, 0); err != nil {
+				return err
+			}
+		}
 		// RETURNING instead of LastInsertId — works on both SQLite and
 		// Postgres (pgx does not implement LastInsertId).
 		return tx.QueryRow(
-			`INSERT INTO caches (account_id, name, storage, public, priority, pubkey, privkey, created) VALUES (?,?,?,?,?,?,?,?) RETURNING id`,
-			c.AccountID, c.Name, c.Storage, b2i(c.Public), c.Priority, c.PubKey, sealed, c.Created).Scan(&c.ID)
+			`INSERT INTO caches (account_id, name, storage, public, priority, retention, pubkey, privkey, created) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`,
+			c.AccountID, c.Name, c.Storage, b2i(c.Public), c.Priority, c.Retention, c.PubKey, sealed, c.Created).Scan(&c.ID)
 	})
 	if err != nil {
 		return nil, err
@@ -197,9 +231,25 @@ func (db *DB) listCaches(q string, args ...any) ([]Cache, error) {
 	return out, rows.Err()
 }
 
+// MaxRetention is the longest a cache keeps a path before "forever" says it
+// better.
+const MaxRetention int64 = 100 * 365 * 24 * 60 * 60
+
+var ErrBadCacheSettings = errors.New("priority is 0 to 2147483647, retention 0 to 100 years, and the size limit is not negative")
+
+func validCacheSettings(priority int, retention, maxBytes int64) error {
+	if priority < 0 || priority > math.MaxInt32 || retention < 0 || retention > MaxRetention || maxBytes < 0 {
+		return ErrBadCacheSettings
+	}
+	return nil
+}
+
 // UpdateCache changes the mutable cache settings (visibility, priority,
 // per-cache retention seconds, storage cap bytes).
 func (db *DB) UpdateCache(id int64, public bool, priority int, retention, maxBytes int64) error {
+	if err := validCacheSettings(priority, retention, maxBytes); err != nil {
+		return err
+	}
 	return db.write(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE caches SET public=?, priority=?, retention=?, max_bytes=? WHERE id=?`,
 			b2i(public), priority, retention, maxBytes, id)
@@ -258,11 +308,28 @@ func (db *DB) RotateKey(ctx context.Context, id int64) (*Cache, error) {
 }
 
 // DeleteCache removes a cache and its path rows (ON DELETE CASCADE). Orphaned
-// chunks are reclaimed by the next GC sweep.
+// chunks are reclaimed by the next GC sweep. Tokens scoped to it are revoked, or
+// they would open the next cache created under its name.
 func (db *DB) DeleteCache(id int64) error {
 	return db.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DELETE FROM caches WHERE id=?`, id)
-		return err
+		var accountID int64
+		var account, name string
+		err := tx.QueryRow(`SELECT c.account_id, c.name, a.slug FROM caches c JOIN accounts a ON a.id = c.account_id WHERE c.id=?`, id).
+			Scan(&accountID, &name, &account)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("look up cache %d: %w", id, err)
+		}
+		if _, err := tx.Exec(`DELETE FROM caches WHERE id=?`, id); err != nil {
+			return fmt.Errorf("delete cache %s/%s: %w", account, name, err)
+		}
+		if _, err := tx.Exec(`UPDATE tokens SET revoked=1 WHERE (account_id=? AND caches=?) OR (account_id=0 AND caches=?)`,
+			accountID, name, account+"/"+name); err != nil {
+			return fmt.Errorf("revoke the tokens of cache %s/%s: %w", account, name, err)
+		}
+		return nil
 	})
 }
 
@@ -303,21 +370,20 @@ func (db *DB) TouchChunks(storage string, hashes []string, now int64) error {
 	})
 }
 
-// TouchPath bumps a path's accessed time (LRU by last pull). Best-effort: only
-// writes when the recorded time is older than minAge seconds, to avoid a write
-// per narinfo request.
-func (db *DB) TouchPath(cacheID int64, storeHash string, now, minAge int64) {
-	// Cheap read on the pool first; only enqueue a write if stale.
-	var accessed int64
-	err := db.r.QueryRow(`SELECT accessed FROM paths WHERE cache_id=? AND store_hash=?`,
-		cacheID, storeHash).Scan(&accessed)
-	if err != nil || now-accessed < minAge {
-		return
-	}
-	_ = db.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE paths SET accessed=? WHERE cache_id=? AND store_hash=?`,
-			now, cacheID, storeHash)
-		return err
+// The stamp only filters: with a plain comparison SQLite may pick the index on
+// it and walk every stale path of the cache.
+func touchPathsQuery(n int) string {
+	return `UPDATE paths SET accessed=? WHERE cache_id=? AND +accessed<=? AND store_hash IN (` + placeholders(n) + `)`
+}
+
+// TouchPaths bumps the accessed time (LRU by last pull) of the paths whose
+// recorded one is at least minAge seconds old.
+func (db *DB) TouchPaths(cacheID int64, storeHashes []string, now, minAge int64) error {
+	return db.eachBatch(storeHashes, func(batch []string) error {
+		return db.write(func(tx *sql.Tx) error {
+			_, err := tx.Exec(touchPathsQuery(len(batch)), append([]any{now, cacheID, now - minAge}, toArgs(batch)...)...)
+			return err
+		})
 	})
 }
 
@@ -438,10 +504,26 @@ func (db *DB) AdoptCandidates(storage string, excludeCacheID int64, storeHashes 
 }
 
 // PutPath registers a store path in a cache. store_hash is the 32-char hash part
-// of the store path base name.
+// of the store path base name. It refuses with a QuotaError what the account's
+// plan has no room for.
 func (db *DB) PutPath(cacheID int64, storeHash string, p *Path) error {
 	return db.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(
+		var accountID, replaced int64
+		err := tx.QueryRow(`SELECT account_id, COALESCE((SELECT nar_size FROM paths WHERE cache_id=caches.id AND store_hash=?),0)
+			FROM caches WHERE id=?`, storeHash, cacheID).Scan(&accountID, &replaced)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("look up cache %d: %w", cacheID, err)
+		}
+		if err := lockAccount(tx, accountID); err != nil {
+			return err
+		}
+		if err := checkQuota(context.Background(), tx, accountID, ResourceStorage, int64(p.NarSize), replaced); err != nil {
+			return err
+		}
+		_, err = tx.Exec(
 			`INSERT INTO paths (cache_id,store_hash,store_path,nar_hash,nar_size,deriver,refs,chunks,accessed)
 			 VALUES (?,?,?,?,?,?,?,?,?)
 			 ON CONFLICT(cache_id,store_hash) DO UPDATE SET

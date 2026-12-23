@@ -36,6 +36,9 @@ func walletIDs(r *http.Request) []string {
 		if id != "" {
 			out = append(out, id)
 		}
+		if len(out) == maxWallet {
+			break
+		}
 	}
 	return out
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -58,9 +59,7 @@ func send(t *testing.T, c *http.Client, ts *httptest.Server, r route, header htt
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range header {
-		req.Header[k] = v
-	}
+	maps.Copy(req.Header, header)
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -393,9 +392,7 @@ func TestEveryTokenRespectsTheInstanceMaximum(t *testing.T) {
 	forever := url.Values{"pull": {"on"}, "permanent": {"on"}, "cache": {"admin/c"}}
 	named := func(name string) url.Values {
 		form := url.Values{"name": {name}}
-		for k, v := range forever {
-			form[k] = v
-		}
+		maps.Copy(form, forever)
 		return form
 	}
 	postFlash(t, c, ts.URL+"/admin/tokens", named("form"))
@@ -452,14 +449,16 @@ func TestFormBodiesAreBounded(t *testing.T) {
 	_, _, ts := newTestServerCfg(t, func(c *config.Config) { c.BaseURL = testOrigin })
 	challenge, _ := beginCeremony(t, http.DefaultClient, ts.URL+"/admin/login/passkey/begin", nil)
 	oversized := `{"id":"` + strings.Repeat("A", maxFormBody) + challenge + `"}`
-	if status, _ := finishCeremony(t, http.DefaultClient, ts.URL+"/admin/login/passkey/finish", oversized); status != http.StatusBadRequest {
+	if status, _ := finishCeremony(t, http.DefaultClient, ts.URL+"/admin/login/passkey/finish", oversized); status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized assertion → %d", status)
 	}
-	var consumed int64
-	h := guardForms(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { consumed, _ = io.Copy(io.Discard, r.Body) }))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(strings.Repeat("a", 2*maxFormBody))))
-	if consumed != maxFormBody {
-		t.Fatalf("a handler could read %d bytes, want %d", consumed, maxFormBody)
+	for size, reaches := range map[int]bool{maxFormBody: true, maxFormBody + 1: false} {
+		var consumed int64 = -1
+		h := guardForms(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { consumed, _ = io.Copy(io.Discard, r.Body) }))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(strings.Repeat("a", size))))
+		if (consumed == int64(size)) != reaches {
+			t.Errorf("%d byte form: handler read %d bytes, want it to run: %t", size, consumed, reaches)
+		}
 	}
 }
 

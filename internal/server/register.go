@@ -95,15 +95,12 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	// Multi-tenant registration always requires a valid, verifiable email —
 	// it is the account-recovery and notification channel.
 	if !validEmail(email) {
-		fail("A valid email address is required.")
+		fail(views.T(r.Context(), "flash.emailreq"))
 		return
 	}
-	if len(password) < 8 {
-		fail(views.T(r.Context(), "flash.pwshort"))
-		return
-	}
-	if len(password) > 72 {
-		fail(views.T(r.Context(), "flash.pwlong"))
+	if err := store.ValidPassword(password); err != nil {
+		msg, _ := refusal(r.Context(), err)
+		fail(msg)
 		return
 	}
 
@@ -134,10 +131,6 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			fail(views.T(r.Context(), "reg.err.orgname"))
 			return
 		}
-		if _, err := s.db.GetAccount(orgName); err == nil {
-			fail(views.T(r.Context(), "flash.nametaken"))
-			return
-		}
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -145,13 +138,15 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		uiError(w, r, err)
 		return
 	}
-	var u *store.User
+	signup := store.Signup{Name: username, Email: email, PassHash: string(hash), Status: store.StatusActive, Org: orgName}
 	if s.requireApproval() {
-		u, err = s.db.CreatePendingUser(username, email, string(hash))
-	} else {
-		u, err = s.db.CreateUser(username, email, string(hash), "user")
+		signup.Status = store.StatusPending
 	}
-	if errors.Is(err, store.ErrNameTaken) {
+	if plan != nil {
+		signup.PlanID = plan.ID
+	}
+	u, err := s.db.SignUp(signup)
+	if errors.Is(err, store.ErrNameTaken) || errors.Is(err, store.ErrSlugReserved) {
 		fail(views.T(r.Context(), "flash.nametaken"))
 		return
 	}
@@ -163,20 +158,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		fail(views.T(r.Context(), "reg.err.failed"))
 		return
 	}
-	// Plan lands on the personal account (and the org, if any).
-	if personal, err := s.db.GetAccount(username); err == nil && plan != nil {
-		_ = s.db.SetAccountPlan(personal.ID, plan.ID)
-	}
-	if orgName != "" {
-		if org, err := s.db.EnsureAccount(orgName, "org"); err == nil {
-			if plan != nil {
-				_ = s.db.SetAccountPlan(org.ID, plan.ID)
-			}
-			_ = s.db.MakeOwner(org.ID, u.ID)
-		}
-	}
-
-	if u.Status == "pending" {
+	if u.Status == store.StatusPending {
 		s.mailUser(u, views.T(r.Context(), "mail.pendingsub"),
 			views.Tf(r.Context(), "mail.pendingbody", u.Name, s.cfg.BaseURL))
 		s.mailAdmins(func(ctx context.Context) (string, string) {
@@ -329,6 +311,8 @@ func (s *Server) userCanCreateOrg(u *store.User) bool {
 
 // handleUserCreateOrg lets a plan-entitled user mint an organization they
 // administer. The org inherits the creator's plan.
+const noPlan = 0
+
 func (s *Server) handleUserCreateOrg(w http.ResponseWriter, r *http.Request) {
 	u := s.requireUser(w, r)
 	if u == nil {
@@ -339,88 +323,18 @@ func (s *Server) handleUserCreateOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
-	if !store.ValidSlug(name) {
-		s.orgsFlash(w, r, views.T(r.Context(), "flash.badorgname"))
-		return
-	}
-	if _, err := s.db.GetAccount(name); err == nil {
-		s.orgsFlash(w, r, views.T(r.Context(), "flash.nametaken"))
-		return
-	}
-	org, err := s.db.EnsureAccount(name, "org")
-	if errors.Is(err, store.ErrSlugReserved) {
-		s.orgsFlash(w, r, views.T(r.Context(), "flash.nametaken"))
-		return
-	}
-	if err != nil {
-		uiError(w, r, err)
-		return
-	}
+	var planID int64 = noPlan
 	if !u.Superadmin() {
-		if personal, err := s.db.GetAccount(u.Name); err == nil && personal.PlanID != 0 {
-			_ = s.db.SetAccountPlan(org.ID, personal.PlanID)
+		personal, err := s.db.GetAccount(u.Name)
+		if err != nil {
+			uiError(w, r, err)
+			return
 		}
+		planID = personal.PlanID
 	}
-	if err := s.db.MakeOwner(org.ID, u.ID); err != nil {
-		uiError(w, r, err)
+	if _, err := s.db.CreateOrg(name, u.ID, planID); err != nil {
+		s.flashStore(w, r, "/admin/orgs", err)
 		return
 	}
 	s.orgsFlash(w, r, views.Tf(r.Context(), "flash.orgcreated", name))
-}
-
-// ---- plan limit enforcement (create-time checks) ----
-
-// checkCacheQuota returns an error when the account's plan caps caches and
-// the cap is reached.
-func (s *Server) checkCacheQuota(ctx context.Context, acc *store.Account) error {
-	plan, err := s.db.AccountPlan(acc)
-	if err != nil || plan == nil || plan.MaxCaches == 0 {
-		return err
-	}
-	caches, err := s.db.ListAccountCaches(acc.ID)
-	if err != nil {
-		return err
-	}
-	if int64(len(caches)) >= plan.MaxCaches {
-		return errors.New(views.Tf(ctx, "quota.caches", plan.Name, plan.MaxCaches))
-	}
-	return nil
-}
-
-// checkStorageQuota rejects pushes once an account's plan storage cap is
-// reached. Logical bytes (summed NarSize) are the quota currency; pulls keep
-// working — over-quota accounts go read-only, data is never auto-deleted.
-func (s *Server) checkStorageQuota(ctx context.Context, c *store.Cache) error {
-	acc, err := s.db.GetAccountByID(c.AccountID)
-	if err != nil {
-		return nil // account lookup failing must not block pushes
-	}
-	plan, err := s.db.AccountPlan(acc)
-	if err != nil || plan == nil || plan.MaxStorage == 0 {
-		return nil
-	}
-	used, err := s.db.AccountLogicalBytes(acc.ID)
-	if err != nil {
-		return nil
-	}
-	if used >= plan.MaxStorage {
-		return errors.New(views.Tf(ctx, "quota.storage", humanBytes(used), humanBytes(plan.MaxStorage), plan.Name))
-	}
-	return nil
-}
-
-// checkMemberQuota is the same gate for org membership.
-func (s *Server) checkMemberQuota(ctx context.Context, acc *store.Account) error {
-	plan, err := s.db.AccountPlan(acc)
-	if err != nil || plan == nil || plan.MaxMembers == 0 {
-		return err
-	}
-	members, err := s.db.ListMembers(acc.ID)
-	if err != nil {
-		return err
-	}
-	if int64(len(members)) >= plan.MaxMembers {
-		return errors.New(views.Tf(ctx, "quota.members", plan.Name, plan.MaxMembers))
-	}
-	return nil
 }

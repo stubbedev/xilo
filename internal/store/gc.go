@@ -21,7 +21,8 @@ import (
 // re-uploads it — and the worst crash outcome is an orphaned blob (leaked,
 // never a registered path pointing at missing data). The blobs whose rows came
 // back in the meantime are spared, because the pusher that put them there found
-// the row gone and wrote the bytes the sweep is about to look at.
+// the row gone and wrote the bytes the sweep is about to look at; chunkGuard
+// covers the pusher that has written the bytes and not yet the row.
 func (db *DB) GC(ctx context.Context, st storage.Storage, storageName string, graceCutoff int64) (deleted int, freed int64, err error) {
 	live, err := db.LiveChunkSet(storageName)
 	if err != nil {
@@ -50,23 +51,8 @@ func (db *DB) GC(ctx context.Context, st storage.Storage, storageName string, gr
 		if len(gone) == 0 {
 			continue
 		}
-		back, err := db.chunkRowsBack(storageName, gone)
+		swept, err := db.sweepBlobs(ctx, st, storageName, gone, byHash)
 		if err != nil {
-			return deleted, freed, err
-		}
-		keys := make([]string, 0, len(gone))
-		swept := make([]string, 0, len(gone))
-		for _, h := range gone {
-			if back[h] {
-				continue
-			}
-			keys = append(keys, byHash[h].Key)
-			swept = append(swept, h)
-		}
-		if len(keys) == 0 {
-			continue
-		}
-		if err := deleteBlobs(ctx, st, keys); err != nil {
 			return deleted, freed, err
 		}
 		for _, h := range swept {
@@ -75,6 +61,27 @@ func (db *DB) GC(ctx context.Context, st storage.Storage, storageName string, gr
 		}
 	}
 	return deleted, freed, nil
+}
+
+func (db *DB) sweepBlobs(ctx context.Context, st storage.Storage, storageName string, gone []string, byHash map[string]ChunkRef) ([]string, error) {
+	claimed, done := db.chunks.sweep(storageName, gone)
+	defer done()
+	back, err := db.chunkRowsBack(storageName, claimed)
+	if err != nil {
+		return nil, err
+	}
+	swept := slices.DeleteFunc(claimed, func(h string) bool { return back[h] })
+	if len(swept) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, len(swept))
+	for i, h := range swept {
+		keys[i] = byHash[h].Key
+	}
+	if err := deleteBlobs(ctx, st, keys); err != nil {
+		return nil, err
+	}
+	return swept, nil
 }
 
 // gcBatchSize is how many orphan candidates one sweep batch (one write tx +
@@ -254,19 +261,25 @@ func (db *DB) EnforceGlobalCap(cap int64) (Evicted, error) {
 // FreeOnStorage evicts least-recently-pulled paths of the caches stored on one
 // backend until the compressed size of the chunks no remaining path
 // references is at least need bytes, so the chunk sweep that follows can give
-// that much back to the filesystem.
+// that much back to the filesystem. Chunks already unreferenced count towards
+// need: they are only waiting out the grace window, and evicting for the same
+// bytes on every sweep until then would empty the backend.
 func (db *DB) FreeOnStorage(storageName string, need int64) (Evicted, error) {
 	if need <= 0 {
 		return Evicted{}, nil
 	}
-	return db.enforceCap(func(total int64) int64 { return max(total-need, 0) },
+	return db.enforceCap(func(referenced, unreferenced int64) int64 {
+		return max(referenced-max(need-unreferenced, 0), 0)
+	},
 		`SELECT hash, csize FROM chunks WHERE storage=?`, []any{storageName},
 		`SELECT p.id, p.cache_id, p.accessed, p.chunks FROM paths p JOIN caches c ON c.id = p.cache_id WHERE c.storage=?`, storageName)
 }
 
-func fixedCap(cap int64) func(int64) int64 { return func(int64) int64 { return cap } }
+type capFunc func(referenced, unreferenced int64) int64
 
-func (db *DB) enforceCap(capFor func(total int64) int64, sizesQuery string, sizesArgs []any, query string, args ...any) (Evicted, error) {
+func fixedCap(cap int64) capFunc { return func(int64, int64) int64 { return cap } }
+
+func (db *DB) enforceCap(capFor capFunc, sizesQuery string, sizesArgs []any, query string, args ...any) (Evicted, error) {
 	rows, err := db.r.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -317,10 +330,10 @@ func (db *DB) enforceCap(capFor func(total int64) int64, sizesQuery string, size
 }
 
 // evictToFit returns the oldest-accessed paths to remove so the distinct
-// referenced chunks' compressed size drops to <= capFor(total). Refcounts
+// referenced chunks' compressed size drops to <= capFor(…). Refcounts
 // ensure a chunk's size only leaves the total when its last referencing path
 // goes.
-func evictToFit(paths []pathRow, csize map[string]int64, capFor func(total int64) int64) []pathRow {
+func evictToFit(paths []pathRow, csize map[string]int64, capFor capFunc) []pathRow {
 	ref := map[string]int{}
 	var total int64
 	for _, p := range paths {
@@ -331,7 +344,11 @@ func evictToFit(paths []pathRow, csize map[string]int64, capFor func(total int64
 			ref[h]++
 		}
 	}
-	cap := capFor(total)
+	var stored int64
+	for _, size := range csize {
+		stored += size
+	}
+	cap := capFor(total, stored-total)
 	if total <= cap {
 		return nil
 	}

@@ -317,9 +317,9 @@ func TestTouchPath(t *testing.T) {
 	h := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	db.PutPath(c.ID, h, &Path{StorePath: "/nix/store/" + h + "-n", NarHash: "sha256:h", NarSize: 1})
 	// accessed was ~now; TouchPath with a huge minAge should NOT write.
-	db.TouchPath(c.ID, h, 2_000_000_000, 1<<62)
+	db.TouchPaths(c.ID, []string{h}, 2_000_000_000, 1<<62)
 	// TouchPath far in the future with small minAge SHOULD bump.
-	db.TouchPath(c.ID, h, 2_000_000_000, 1)
+	db.TouchPaths(c.ID, []string{h}, 2_000_000_000, 1)
 	var accessed int64
 	db.r.QueryRow(`SELECT accessed FROM paths WHERE cache_id=? AND store_hash=?`, c.ID, h).Scan(&accessed)
 	if accessed != 2_000_000_000 {

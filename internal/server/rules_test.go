@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // TestInstanceRules pins the two rules with teeth — a token cannot outlive the
@@ -49,7 +51,7 @@ func TestInstanceRules(t *testing.T) {
 		t.Errorf("short token rewritten: %d want %d", got, shorter)
 	}
 
-	if got := srv.defaultRetention(); got != 7*86400 {
+	if got := srv.db.SettingInt(store.SettingCacheRetention); got != 7*86400 {
 		t.Errorf("default retention = %d want %d", got, 7*86400)
 	}
 	if got := srv.instanceCap(); got != 5<<30 {
@@ -77,7 +79,7 @@ func TestInstanceRules(t *testing.T) {
 	if got := srv.capTokenExpiry(0); got != 0 {
 		t.Errorf("cleared ceiling still caps: %d", got)
 	}
-	if got := srv.defaultRetention(); got != 0 {
+	if got := srv.db.SettingInt(store.SettingCacheRetention); got != 0 {
 		t.Errorf("cleared retention = %d", got)
 	}
 }

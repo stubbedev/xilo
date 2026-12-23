@@ -184,9 +184,9 @@ func TestSettings(t *testing.T) {
 func TestUserStatusEmailAndLogin(t *testing.T) {
 	db := openTest(t)
 	// Pending user (self-registration awaiting approval).
-	u, err := db.CreatePendingUser("alice", "alice@x.test", "hash")
+	u, err := db.SignUp(Signup{Name: "alice", Email: "alice@x.test", PassHash: "hash", Status: StatusPending})
 	if err != nil {
-		t.Fatalf("CreatePendingUser: %v", err)
+		t.Fatalf("SignUp: %v", err)
 	}
 	if got, _ := db.GetUser(u.ID); got.Status != "pending" {
 		t.Fatalf("status = %q want pending", got.Status)

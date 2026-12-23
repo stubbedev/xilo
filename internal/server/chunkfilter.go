@@ -40,7 +40,7 @@ func (s *Server) handleChunkFilter(w http.ResponseWriter, r *http.Request) {
 	}
 	body, etag, err := s.chunkFilter(c.Storage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, err)
 		return
 	}
 	if body == nil {

@@ -39,7 +39,10 @@ type Server struct {
 	passkeyLogins ceremonies
 	// webAuthn builds the relying party on first use (memoized).
 	webAuthn    func() (*webauthn.WebAuthn, error)
-	uploadSem   chan struct{}   // bounds concurrent server-side chunk encode+store
+	uploadSem   chan struct{} // bounds concurrent server-side chunk encode+store
+	verifySem   chan struct{} // bounds concurrent reassembly checks
+	gzipSem     chan struct{} // bounds concurrent gzip streams
+	allowances  *uploadAllowances
 	sharedAhead chan struct{}   // prefetch slots remote streams borrow (see window)
 	logins      *attemptLimiter // throttles bcrypt attempts per IP
 	stepUps     *attemptLimiter
@@ -49,7 +52,7 @@ type Server struct {
 	absent      *versioned[pathRef, struct{}]
 	narPlans    *versioned[pathRef, *narPlan]
 	vfCache     *verifyCache // chunk lists already proven to reassemble
-	touched     sync.Map     // touchKey{cache,hash} → unix secs of last LRU bump
+	touches     *touchLog
 	// chunkFilters memoizes the per-storage chunk presence filter served to
 	// pushers (storage name → *chunkFilterBody).
 	chunkFilters sync.Map
@@ -65,6 +68,10 @@ type Server struct {
 	// and store.DB.Close() closes the writer channel, so a sweep still
 	// deleting rows would panic sending on it.
 	gcDone sync.WaitGroup
+	// sweeping is held by the running sweep, sweepAsked by the next one.
+	sweeping   chan struct{}
+	sweepAsked chan struct{}
+	sweepDelay time.Duration
 	// gcPolicy is the gc block, parsed once in New.
 	gcPolicy config.GCPolicy
 	// fsckPolicy is the fsck block, parsed once in New.
@@ -103,13 +110,20 @@ func New(cfg *config.Config, db *store.DB, sts map[string]storage.Storage) (*Ser
 		cfg: cfg, db: db, sts: sts, enc: enc, dec: dec,
 		sess:        newSessions(db),
 		started:     time.Now(),
+		touches:     newTouchLog(db),
 		uploadSem:   make(chan struct{}, max(4, 2*runtime.NumCPU())),
+		verifySem:   make(chan struct{}, max(2, runtime.NumCPU())),
+		gzipSem:     make(chan struct{}, max(2, runtime.NumCPU())),
+		allowances:  newUploadAllowances(max(gcPolicy.Grace, time.Hour)+gcPolicy.Interval, db.StorageUsage),
+		sweeping:    make(chan struct{}, 1),
+		sweepAsked:  make(chan struct{}, 1),
+		sweepDelay:  sweepDelay,
 		sharedAhead: make(chan struct{}, sharedAhead),
 		logins:      newAttemptLimiter(),
 		stepUps:     newAttemptLimiter(),
-		niCache:     newNarinfoCache(16384), // ~64B/key + body ~600B ⇒ ~10MB cap
+		niCache:     newNarinfoCache(narinfoCacheBytes),
 		cacheRows:   newVersioned[cacheRef, *store.Cache](1024),
-		narinfos:    newVersioned[pathRef, narinfoEnt](16384),
+		narinfos:    newVersioned[pathRef, narinfoEnt](narinfoCacheBytes),
 		absent:      newVersioned[pathRef, struct{}](32768),
 		narPlans:    newVersioned[pathRef, *narPlan](32768),
 		vfCache:     newVerifyCache(8192), // 32B keys ⇒ well under 1MB
@@ -200,6 +214,7 @@ func (s *Server) RunContext(ctx context.Context) error {
 	ctx, stopBG := context.WithCancel(ctx)
 	defer func() { stopBG(); s.gcDone.Wait() }()
 	defer reqLog.flush()
+	defer s.touches.flush()
 	s.startGC(ctx)
 	s.startFsck(ctx)
 	s.startAuditPrune(ctx)
@@ -592,33 +607,6 @@ func (w *logWriter) ReadFrom(r io.Reader) (int64, error) {
 // Flush/Unwrap so streaming NAR responses and zstd flushing still work.
 func (w *logWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// startGC launches the background sweeper if gc.interval is set.
-func (s *Server) startGC(ctx context.Context) {
-	interval := s.gcPolicy.Interval
-	if interval <= 0 {
-		return
-	}
-	log.Printf("gc: background sweep every %s (retention=%q grace=%q)", interval, s.cfg.GC.Retention, s.cfg.GC.Grace)
-	s.gcDone.Go(func() {
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		// Sweep once at startup: a ticker alone means a box redeployed or
-		// rebooted more often than gc.interval never sweeps at all.
-		for {
-			if res, err := s.runGC(ctx, 0); err != nil {
-				log.Printf("gc: %v", err)
-			} else if res.Deleted > 0 || res.Evicted > 0 {
-				log.Printf("gc: evicted %d paths, swept %d chunks, freed %d bytes", res.Evicted, res.Deleted, res.Freed)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-		}
-	})
-}
-
 // Audit pruning runs on its own schedule, independent of the chunk sweeper, so
 // the activity list stays bounded even when gc.interval is unset. Deliberately gentle:
 // it deletes in small batches with a pause between each, so the single writer
@@ -753,20 +741,6 @@ func (s *Server) resolveStorage(name string) (string, error) {
 	return name, nil
 }
 
-// assignStorage pins a just-created cache to a backend. ponytail: two-step
-// insert-then-set — a push racing this window would land chunks in 'default';
-// harmless (fsck heals) and only possible in the same instant the cache is born.
-func (s *Server) assignStorage(c *store.Cache, stName string) error {
-	if stName == c.Storage {
-		return nil
-	}
-	if err := s.db.SetCacheStorage(c.ID, stName); err != nil {
-		return err
-	}
-	c.Storage = stName
-	return nil
-}
-
 // cache resolves the /c/{account}/{cache} path segments, writing 404 if unknown.
 func (s *Server) cache(w http.ResponseWriter, r *http.Request) (*store.Cache, bool) {
 	ref := cacheRef{account: r.PathValue("account"), name: r.PathValue("cache")}
@@ -778,7 +752,7 @@ func (s *Server) cache(w http.ResponseWriter, r *http.Request) (*store.Cache, bo
 		return nil, false
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, err)
 		return nil, false
 	}
 	// A suspended account serves nothing. Checked here because every

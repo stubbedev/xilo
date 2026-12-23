@@ -29,6 +29,35 @@ const maxJSONBody = 16 << 20
 
 func timeNow() int64 { return time.Now().Unix() }
 
+// validChunkHashes refuses a list the database would be searched for in vain,
+// a batch at a time.
+func validChunkHashes(w http.ResponseWriter, hashes []string) bool {
+	for _, h := range hashes {
+		if !chunk.ValidHash(h) {
+			http.Error(w, "invalid chunk hash", http.StatusBadRequest)
+			return false
+		}
+	}
+	return true
+}
+
+// maxReferences is far above any real store path's; every one of them is kept in
+// the narinfo and its caches.
+const maxReferences = 10_000
+
+// putRefused ends an upload the store did not take.
+func putRefused(w http.ResponseWriter, r *http.Request, err error) {
+	var quota *store.QuotaError
+	switch {
+	case errors.As(err, &quota):
+		http.Error(w, quotaMsg(r.Context(), quota.Usage), http.StatusForbidden)
+	case errors.Is(err, store.ErrNotFound):
+		http.Error(w, "no such cache", http.StatusNotFound)
+	default:
+		cacheInternal(w, r, err)
+	}
+}
+
 // maxChunkBody is the per-upload cap for a single chunk. Derived from the
 // server's configured chunking bounds so raising max_size/nar_threshold above
 // the old hardcoded 4 MiB doesn't silently truncate uploads.
@@ -67,25 +96,44 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleMissingPaths(w http.ResponseWriter, r *http.Request) {
+// pushRequest decodes a push request and resolves its cache. The token is checked
+// before the body, which may be large, and again after it: the body takes as
+// long as its sender likes, and the token or the account may be gone by then.
+func (s *Server) pushRequest(w http.ResponseWriter, r *http.Request, v any) (*store.Cache, bool) {
 	c, ok := s.cache(w, r)
+	if !ok || !s.requirePush(w, r, c) {
+		return nil, false
+	}
+	decoded := false
+	if err := readWithin(w, uploadBodyTimeout, func() error { decoded = decodeJSON(w, r, v); return nil }); err != nil {
+		cacheInternal(w, r, err)
+		return nil, false
+	}
+	if !decoded {
+		return nil, false
+	}
+	c, ok = s.cache(w, r)
+	return c, ok && s.requirePush(w, r, c)
+}
+
+func (s *Server) handleMissingPaths(w http.ResponseWriter, r *http.Request) {
+	var req api.MissingReq
+	c, ok := s.pushRequest(w, r, &req)
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, c) {
+	usage, err := s.db.StorageUsage(r.Context(), c.AccountID)
+	if err != nil {
+		cacheInternal(w, r, err)
 		return
 	}
-	if err := s.checkStorageQuota(r.Context(), c); err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
-	}
-	var req api.MissingReq
-	if !decodeJSON(w, r, &req) {
+	if usage != nil && usage.Used >= usage.Max {
+		http.Error(w, quotaMsg(r.Context(), *usage), http.StatusForbidden)
 		return
 	}
 	missing, err := s.db.MissingPaths(c.ID, req.Hashes)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, err)
 		return
 	}
 	writeJSON(w, api.MissingResp{Missing: s.adopt(r, c, missing, req.Paths)})
@@ -178,27 +226,24 @@ func (s *Server) adopt(r *http.Request, c *store.Cache, missing []string, refs [
 }
 
 func (s *Server) handleMissingChunks(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.cache(w, r)
+	var req api.MissingReq
+	c, ok := s.pushRequest(w, r, &req)
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, c) {
-		return
-	}
-	var req api.MissingReq
-	if !decodeJSON(w, r, &req) {
+	if !validChunkHashes(w, req.Hashes) {
 		return
 	}
 	missing, err := s.db.MissingChunks(r.Context(), c.Storage, req.Hashes)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, err)
 		return
 	}
 	// Everything we just promised as present will be skipped by the pusher —
 	// re-stamp created so the GC grace window covers the rest of its push.
 	if len(missing) < len(req.Hashes) {
 		if err := s.db.TouchChunks(c.Storage, present(req.Hashes, missing), timeNow()); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			cacheInternal(w, r, err)
 			return
 		}
 	}
@@ -253,7 +298,11 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 	} else {
 		buf = make([]byte, 0, hint)
 	}
-	body, err := readAllInto(buf, io.LimitReader(r.Body, s.maxChunkBody()))
+	body := buf
+	err := readWithin(w, uploadBodyTimeout, func() (err error) {
+		body, err = readAllInto(buf, io.LimitReader(r.Body, s.maxChunkBody()))
+		return err
+	})
 	if enc == "" {
 		defer putChunkBuf(body)
 	}
@@ -279,6 +328,10 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "chunk too large", http.StatusBadRequest)
 			return
 		}
+		if err := chunk.CheckFrame(compressed, len(raw)); err != nil {
+			http.Error(w, "zstd frame: "+err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	sum := sha256.Sum256(raw)
 	got := hex.EncodeToString(sum[:])
@@ -286,6 +339,8 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("chunk hash mismatch: want %s got %s", want, got), http.StatusBadRequest)
 		return
 	}
+
+	defer s.db.UploadingChunk(c.Storage, want)()
 
 	// Skip a chunk already recorded — idempotent, saves the compress+write.
 	// Re-stamp created: this client will rely on the chunk staying. The blob is
@@ -299,6 +354,11 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+	}
+
+	if err := s.allowances.take(r.Context(), c.AccountID, int64(len(raw))); err != nil {
+		putRefused(w, r, err)
+		return
 	}
 
 	// Bound concurrent encode+store to cap memory — acquired AFTER the body
@@ -324,19 +384,9 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
 
 // handlePutPath registers a store path after its chunks are uploaded.
 func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.cache(w, r)
-	if !ok {
-		return
-	}
-	if !s.requirePush(w, r, c) {
-		return
-	}
-	if err := s.checkStorageQuota(r.Context(), c); err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
-	}
 	var req api.PathReq
-	if !decodeJSON(w, r, &req) {
+	c, ok := s.pushRequest(w, r, &req)
+	if !ok {
 		return
 	}
 	// A NarSize past MaxInt64 wraps negative when summed for quota accounting
@@ -345,28 +395,6 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 	// not. No real NAR approaches 2^63 bytes.
 	if req.NarSize > math.MaxInt64 {
 		http.Error(w, "narSize too large", http.StatusBadRequest)
-		return
-	}
-
-	// Re-stamp all referenced chunks BEFORE checking presence: from here to the
-	// PutPath commit the GC grace window must cover them, and the stamp-then-
-	// check order means a chunk the sweeper deletes in between is reported
-	// missing (client re-uploads) instead of registered dangling.
-	if err := s.db.TouchChunks(c.Storage, req.Chunks, timeNow()); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	missing, err := s.db.MissingChunks(r.Context(), c.Storage, req.Chunks)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if len(missing) > 0 {
-		// 409 + the actual hashes, so an optimistic pusher (one that skipped
-		// asking, trusting the presence filter or a cached manifest) can tell
-		// this apart from a real error and retry the path pessimistically.
-		// Capped: a client only needs to know that it guessed wrong.
-		writeJSONStatus(w, http.StatusConflict, api.MissingResp{Missing: missing[:min(len(missing), 1000)]})
 		return
 	}
 
@@ -383,6 +411,10 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid storePath", http.StatusBadRequest)
 		return
 	}
+	if len(req.References) > maxReferences {
+		http.Error(w, "too many references", http.StatusBadRequest)
+		return
+	}
 	for _, ref := range req.References {
 		if !narinfo.ValidStorePath(ref) {
 			http.Error(w, "invalid reference", http.StatusBadRequest)
@@ -391,6 +423,31 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Deriver != "" && !narinfo.ValidStoreName(narinfo.BaseName(req.Deriver)) {
 		http.Error(w, "invalid deriver", http.StatusBadRequest)
+		return
+	}
+	if !validChunkHashes(w, req.Chunks) {
+		return
+	}
+
+	// Re-stamp all referenced chunks BEFORE checking presence: from here to the
+	// PutPath commit the GC grace window must cover them, and the stamp-then-
+	// check order means a chunk the sweeper deletes in between is reported
+	// missing (client re-uploads) instead of registered dangling.
+	if err := s.db.TouchChunks(c.Storage, req.Chunks, timeNow()); err != nil {
+		cacheInternal(w, r, err)
+		return
+	}
+	missing, err := s.db.MissingChunks(r.Context(), c.Storage, req.Chunks)
+	if err != nil {
+		cacheInternal(w, r, err)
+		return
+	}
+	if len(missing) > 0 {
+		// 409 + the actual hashes, so an optimistic pusher (one that skipped
+		// asking, trusting the presence filter or a cached manifest) can tell
+		// this apart from a real error and retry the path pessimistically.
+		// Capped: a client only needs to know that it guessed wrong.
+		writeJSONStatus(w, http.StatusConflict, api.MissingResp{Missing: missing[:min(len(missing), 1000)]})
 		return
 	}
 
@@ -413,10 +470,10 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 			lost, err := s.lostChunks(r.Context(), c.Storage, req.Chunks)
 			switch {
 			case err != nil:
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				cacheInternal(w, r, err)
 				return
 			case len(lost) > 0:
-				s.rejectLostChunks(w, c, req.StorePath, lost)
+				s.rejectLostChunks(w, r, c, req.StorePath, lost)
 				return
 			default:
 				s.metrics.verifySkipped.Add(1)
@@ -428,10 +485,10 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 			lost, lerr := s.lostChunks(r.Context(), c.Storage, req.Chunks)
 			switch {
 			case lerr != nil:
-				http.Error(w, lerr.Error(), http.StatusInternalServerError)
+				cacheInternal(w, r, lerr)
 				return
 			case len(lost) > 0:
-				s.rejectLostChunks(w, c, req.StorePath, lost)
+				s.rejectLostChunks(w, r, c, req.StorePath, lost)
 				return
 			default:
 				http.Error(w, "upload verification failed: "+err.Error(), http.StatusBadRequest)
@@ -451,9 +508,10 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 		Chunks:    req.Chunks,
 	}
 	if err := s.db.PutPath(c.ID, narinfo.StoreHash(req.StorePath), p); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		putRefused(w, r, err)
 		return
 	}
+	s.allowances.registered(c.AccountID)
 	s.metrics.pathsPushed.Add(1)
 	w.WriteHeader(http.StatusOK)
 }
@@ -553,14 +611,14 @@ func (s *Server) lostChunks(ctx context.Context, storageName string, hashes []st
 // is never repaired. The path row goes too, so no narinfo outlives the bytes it
 // advertises. 409 names the hashes to send again, which is the retry the push
 // client already knows how to make.
-func (s *Server) rejectLostChunks(w http.ResponseWriter, c *store.Cache, storePath string, lost []string) {
+func (s *Server) rejectLostChunks(w http.ResponseWriter, r *http.Request, c *store.Cache, storePath string, lost []string) {
 	log.Printf("put path %s: %d referenced chunks have no bytes; dropping them so a re-push heals", storePath, len(lost))
 	if err := s.db.DeleteChunkRows(c.Storage, lost); err != nil {
-		http.Error(w, "drop lost chunks: "+err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, fmt.Errorf("drop lost chunks: %w", err))
 		return
 	}
 	if err := s.db.DeletePath(c.ID, narinfo.StoreHash(storePath)); err != nil {
-		http.Error(w, "drop broken path: "+err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, fmt.Errorf("drop broken path: %w", err))
 		return
 	}
 	writeJSONStatus(w, http.StatusConflict, api.MissingResp{Missing: lost[:min(len(lost), 1000)]})
@@ -574,6 +632,21 @@ func (s *Server) verifyReassembly(r *http.Request, storageName string, chunkHash
 	if err != nil {
 		return err
 	}
+	// The rows already know how long the chunks are, so a list that cannot add up
+	// is refused without reading a byte of it.
+	var stored uint64
+	for _, ref := range refs {
+		stored += uint64(ref.Size)
+	}
+	if stored != narSize {
+		return fmt.Errorf("nar size mismatch: got %d want %d", stored, narSize)
+	}
+	select {
+	case s.verifySem <- struct{}{}:
+	case <-r.Context().Done():
+		return r.Context().Err()
+	}
+	defer func() { <-s.verifySem }()
 	h := sha256.New()
 	var total uint64
 	err = s.eachChunkOrdered(r.Context(), refs, s.readAhead(storageName), func(raw []byte) error {

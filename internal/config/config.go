@@ -5,9 +5,13 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -108,6 +112,13 @@ type Config struct {
 	// proxy; set 2+ for chained proxies (each must append, not overwrite, XFF);
 	// -1 disables proxy trust entirely and keys on the raw socket peer.
 	TrustedProxyHops int `yaml:"trusted_proxy_hops" json:"trusted_proxy_hops"`
+	// Networks (CIDR, or a single address) a reverse proxy may connect from.
+	// Only a peer in one of them has its X-Forwarded-For or X-Real-IP believed.
+	// Empty = any loopback, private or link-local address, which on a shared
+	// network lets every neighbour name its own IP; list the proxy's address
+	// there instead.
+	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
+	proxyPrefixes  []netip.Prefix
 	// Security hardening.
 	Security Security `yaml:"security" json:"security"`
 	// Server-wide storage limits.
@@ -431,20 +442,35 @@ func (c *Config) StorageMap() map[string]Storage {
 // DBPath is the sqlite file path derived from DataDir.
 func (c *Config) DBPath() string { return filepath.Join(c.DataDir, "xilo.db") }
 
+// unknownSettings names the keys no field reads. A misspelt database.salt would
+// otherwise store every signing key unencrypted without a word.
+func unknownSettings(data []byte) []string {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if typeErr, ok := errors.AsType[*yaml.TypeError](dec.Decode(&Config{})); ok {
+		return typeErr.Errors
+	}
+	return nil
+}
+
+// EnvDataDir names the variable that overrides data_dir.
+const EnvDataDir = "XILO_DATA_DIR"
+
 // Load reads a YAML config file, applies defaults, then env overrides for
-// secrets. A missing file is not an error — defaults + env still yield a usable
-// config.
+// secrets. An empty path means there is no file: defaults and env still yield a
+// usable config.
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	if path != "" {
 		data, err := os.ReadFile(path)
-		if err != nil && !os.IsNotExist(err) {
-			return nil, err
+		if err != nil {
+			return nil, fmt.Errorf("reading config: %w", err)
 		}
-		if err == nil {
-			if err := yaml.Unmarshal(data, c); err != nil {
-				return nil, fmt.Errorf("parsing %s: %w", path, err)
-			}
+		if err := yaml.Unmarshal(data, c); err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", path, err)
+		}
+		if unknown := unknownSettings(data); len(unknown) > 0 {
+			log.Printf("%s: ignored settings xilo does not have: %s", path, strings.Join(unknown, "; "))
 		}
 	}
 	c.applyEnv()      // env first, so derived defaults build on overridden values
@@ -531,6 +557,16 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("XILO_S3_SECRET_KEY"); v != "" {
 		c.Storage.S3.SecretKey = v
 	}
+	for name, st := range c.Storages {
+		prefix := "XILO_STORAGE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+		if v := os.Getenv(prefix + "_S3_ACCESS_KEY"); v != "" {
+			st.S3.AccessKey = v
+		}
+		if v := os.Getenv(prefix + "_S3_SECRET_KEY"); v != "" {
+			st.S3.SecretKey = v
+		}
+		c.Storages[name] = st
+	}
 	if v := os.Getenv("XILO_S3_ENDPOINT"); v != "" {
 		c.Storage.S3.Endpoint = v
 	}
@@ -554,7 +590,7 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("XILO_BASE_URL"); v != "" {
 		c.BaseURL = v
 	}
-	if v := os.Getenv("XILO_DATA_DIR"); v != "" {
+	if v := os.Getenv(EnvDataDir); v != "" {
 		c.DataDir = v
 	}
 	if v := os.Getenv("XILO_DATABASE_URL"); v != "" {
@@ -570,6 +606,33 @@ func (c *Config) applyEnv() {
 
 func (c *Config) KeyHost() string { return c.keyHost }
 
+var localNetworks = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+}
+
+// ProxyNetworks are the networks whose forwarding headers are believed.
+func (c *Config) ProxyNetworks() []netip.Prefix {
+	if len(c.proxyPrefixes) == 0 {
+		return localNetworks
+	}
+	return c.proxyPrefixes
+}
+
+func parseNetwork(s string) (netip.Prefix, error) {
+	if addr, err := netip.ParseAddr(s); err == nil {
+		return addr.Prefix(addr.BitLen())
+	}
+	p, err := netip.ParsePrefix(s)
+	return p.Masked(), err
+}
+
 func (c *Config) validate() error {
 	u, err := url.Parse(c.BaseURL)
 	if err != nil {
@@ -579,13 +642,20 @@ func (c *Config) validate() error {
 		return fmt.Errorf("base_url %q invalid (want http(s)://host[:port][/path])", c.BaseURL)
 	}
 	c.keyHost = u.Hostname()
+	for _, s := range c.TrustedProxies {
+		p, err := parseNetwork(s)
+		if err != nil {
+			return fmt.Errorf("trusted_proxies: %q is not an address or CIDR network: %w", s, err)
+		}
+		c.proxyPrefixes = append(c.proxyPrefixes, p)
+	}
 	switch c.Storage.Backend {
 	case "local", "s3":
 	default:
 		return fmt.Errorf("storage.backend %q invalid (want local|s3)", c.Storage.Backend)
 	}
 	if c.Database.URL != "" && !c.Database.Postgres() {
-		return fmt.Errorf("database.url %q invalid (want postgres://… or empty for SQLite)", c.Database.URL)
+		return errors.New("database.url invalid (want postgres://… or empty for SQLite)")
 	}
 	for name, s := range c.Storages {
 		if name == "" || strings.ContainsAny(name, "/ ") {

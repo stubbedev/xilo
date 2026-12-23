@@ -44,7 +44,7 @@ func TestRegistrationFlow(t *testing.T) {
 	resp, _ = http.PostForm(ts.URL+"/register", url.Values{
 		"username": {"noemail"}, "password": {"password12"}, "plan": {strconv.FormatInt(plan.ID, 10)},
 	})
-	if b := body(t, resp); !contains(b, "valid email address is required") {
+	if b := body(t, resp); !contains(b, "requires a valid email address") {
 		t.Fatalf("missing email should be rejected: %.120q", b)
 	}
 	if _, err := db.GetUserByName("noemail"); err == nil {

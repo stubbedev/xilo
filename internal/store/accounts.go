@@ -57,6 +57,8 @@ func ValidSlug(s string) bool {
 // adopted by a new account (see EnsureAccount).
 var ErrSlugReserved = errors.New("account name is reserved")
 
+var ErrBadSlug = errors.New("account names are 1 to 64 lowercase letters, digits, '-' or '_'")
+
 // Membership refusals the admin UI turns into flashes. They are sentinels,
 // not sentences: internal/server maps each to an i18n key (flashStore), so
 // the wording a user reads lives in one catalog instead of down here. The
@@ -91,45 +93,125 @@ func (db *DB) EnsureAccount(slug, kind string) (*Account, error) {
 	}
 	a := &Account{Slug: slug, Kind: kind, Created: time.Now().Unix()}
 	err := db.write(func(tx *sql.Tx) error {
-		var curKind, curStatus string
-		switch err := tx.QueryRow(`SELECT kind, status FROM accounts WHERE slug=?`, slug).
-			Scan(&curKind, &curStatus); {
-		case errors.Is(err, sql.ErrNoRows):
-			// No row — fall through to a fresh insert.
-		case err != nil:
-			return err
-		case curStatus == "deleted":
-			var one int
-			if tx.QueryRow(`SELECT 1 FROM users WHERE username=?`, slug).Scan(&one) == nil {
-				return ErrSlugReserved
-			}
-		}
-		// Concurrent creators race benignly: ON CONFLICT keeps the winner. The
-		// WHERE reactivates only a soft-deleted row and is a no-op for a live
-		// account; plan_id resets so a reactivated row does not inherit the
-		// deleted account's plan.
-		if _, err := tx.Exec(`INSERT INTO accounts (slug, kind, created) VALUES (?,?,?)
-			ON CONFLICT (slug) DO UPDATE SET status='active', created=excluded.created, plan_id=0
-			WHERE accounts.status='deleted'`,
-			a.Slug, a.Kind, a.Created); err != nil {
+		if _, err := activateAccount(tx, a); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(`SELECT id, kind, plan_id, created FROM accounts WHERE slug=? AND status<>'deleted'`, slug).
-			Scan(&a.ID, &a.Kind, &a.PlanID, &a.Created); err != nil {
-			return err
-		}
-		if !db.singleTenant {
-			return nil
-		}
-		if _, err := tx.Exec(claimUnowned+` AND a.id=?`, a.ID); err != nil {
-			return fmt.Errorf("give account %s to the superadmin: %w", slug, err)
-		}
-		return nil
+		return db.claimForSuperadmin(tx, a)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return a, nil
+}
+
+// CreateOrg creates an organization with its owner and plan (0 = none) in one
+// step, so a name someone else took meanwhile is refused rather than joined.
+func (db *DB) CreateOrg(slug string, ownerID, planID int64) (*Account, error) {
+	a := &Account{Slug: slug, Kind: "org", Created: time.Now().Unix()}
+	if err := db.write(func(tx *sql.Tx) error { return createOrg(tx, a, ownerID, planID) }); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func createOrg(tx *sql.Tx, a *Account, ownerID, planID int64) error {
+	created, err := activateAccount(tx, a)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return ErrNameTaken
+	}
+	if err := makeOwner(tx, a.ID, ownerID); err != nil {
+		return err
+	}
+	a.PlanID = planID
+	return setAccountPlan(tx, a.ID, planID)
+}
+
+// activateAccount fills a from the live account under its slug, creating it or
+// emptying and reviving a deleted one first. created is false for one that was
+// live already.
+func activateAccount(tx *sql.Tx, a *Account) (created bool, err error) {
+	var id int64
+	var status string
+	err = tx.QueryRow(`SELECT id, status FROM accounts WHERE slug=?`, a.Slug).Scan(&id, &status)
+	var res sql.Result
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if !ValidSlug(a.Slug) {
+			return false, ErrBadSlug
+		}
+		res, err = tx.Exec(`INSERT INTO accounts (slug, kind, created) VALUES (?,?,?) ON CONFLICT (slug) DO NOTHING`,
+			a.Slug, a.Kind, a.Created)
+	case err != nil:
+	case status == StatusDeleted:
+		if err := checkSlugFree(tx, a.Slug); err != nil {
+			return false, err
+		}
+		if err := emptyAccount(tx, id, a.Slug); err != nil {
+			return false, err
+		}
+		res, err = tx.Exec(`UPDATE accounts SET status='active', created=?, plan_id=0 WHERE id=? AND status='deleted'`, a.Created, id)
+	}
+	if err != nil {
+		return false, fmt.Errorf("create account %s: %w", a.Slug, err)
+	}
+	if res != nil {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return false, fmt.Errorf("create account %s: %w", a.Slug, err)
+		}
+		created = n > 0
+	}
+	if err := tx.QueryRow(`SELECT id, kind, plan_id, created FROM accounts WHERE slug=? AND status<>'deleted'`, a.Slug).
+		Scan(&a.ID, &a.Kind, &a.PlanID, &a.Created); err != nil {
+		return false, fmt.Errorf("read account %s: %w", a.Slug, err)
+	}
+	return created, nil
+}
+
+func checkSlugFree(tx *sql.Tx, slug string) error {
+	var one int
+	err := tx.QueryRow(`SELECT 1 FROM users WHERE username=?`, slug).Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("look up user %s: %w", slug, err)
+	}
+	return ErrSlugReserved
+}
+
+func (db *DB) claimForSuperadmin(tx *sql.Tx, a *Account) error {
+	if !db.singleTenant {
+		return nil
+	}
+	if _, err := tx.Exec(claimUnowned+` AND a.id=?`, a.ID); err != nil {
+		return fmt.Errorf("give account %s to the superadmin: %w", a.Slug, err)
+	}
+	return nil
+}
+
+// emptyAccount removes everything an account holds and revokes the instance
+// tokens scoped into it, so nothing issued for one owner of a name works for the
+// next.
+func emptyAccount(tx *sql.Tx, id int64, slug string) error {
+	for _, q := range []string{
+		`DELETE FROM account_members WHERE account_id=?`,
+		`DELETE FROM tokens WHERE account_id=?`,
+		`DELETE FROM caches WHERE account_id=?`,
+		`DELETE FROM account_egress WHERE account_id=?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return fmt.Errorf("empty account %s: %w", slug, err)
+		}
+	}
+	scope := slug + "/"
+	if _, err := tx.Exec(`UPDATE tokens SET revoked=1 WHERE account_id=0 AND substr(caches,1,length(?))=?`, scope, scope); err != nil {
+		return fmt.Errorf("revoke the instance tokens of account %s: %w", slug, err)
+	}
+	return nil
 }
 
 // GetAccount and GetAccountByID resolve only live accounts; a soft-deleted one
@@ -158,9 +240,15 @@ func (db *DB) GetAccountByID(id int64) (*Account, error) {
 // SetAccountPlan assigns a plan (0 = none/unlimited).
 func (db *DB) SetAccountPlan(id, planID int64) error {
 	return db.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE accounts SET plan_id=? WHERE id=?`, planID, id)
-		return err
+		return setAccountPlan(tx, id, planID)
 	})
+}
+
+func setAccountPlan(tx *sql.Tx, id, planID int64) error {
+	if _, err := tx.Exec(`UPDATE accounts SET plan_id=? WHERE id=?`, planID, id); err != nil {
+		return fmt.Errorf("put account %d on plan %d: %w", id, planID, err)
+	}
+	return nil
 }
 
 // ListAccounts and UserAccounts hide soft-deleted accounts — a deleted org
@@ -216,6 +304,9 @@ func (db *DB) listAccounts(q string, args ...any) ([]Account, error) {
 // true without a second rule enforcing it.
 func (db *DB) DeleteOrg(id int64) error {
 	return db.write(func(tx *sql.Tx) error {
+		if err := lockAccount(tx, id); err != nil {
+			return err
+		}
 		var slug string
 		err := tx.QueryRow(`SELECT slug FROM accounts WHERE id=?`, id).Scan(&slug)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -228,16 +319,11 @@ func (db *DB) DeleteOrg(id int64) error {
 		if tx.QueryRow(`SELECT 1 FROM users WHERE username=? AND status<>'deleted'`, slug).Scan(&one) == nil {
 			return ErrOwnWorkspace
 		}
-		for _, q := range []string{
-			`DELETE FROM account_members WHERE account_id=?`,
-			`DELETE FROM tokens WHERE account_id=?`,
-			`DELETE FROM caches WHERE account_id=?`,
-			`DELETE FROM account_egress WHERE account_id=?`,
-			`UPDATE accounts SET status='deleted' WHERE id=?`,
-		} {
-			if _, err := tx.Exec(q, id); err != nil {
-				return err
-			}
+		if err := emptyAccount(tx, id, slug); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE accounts SET status='deleted' WHERE id=?`, id); err != nil {
+			return fmt.Errorf("delete account %s: %w", slug, err)
 		}
 		return nil
 	})
@@ -254,10 +340,18 @@ func (db *DB) SetMember(accountID, userID int64, role string) error {
 		return ErrBadRole
 	}
 	return db.write(func(tx *sql.Tx) error {
+		if err := lockAccount(tx, accountID); err != nil {
+			return err
+		}
 		var cur string
 		isMember := tx.QueryRow(`SELECT role FROM account_members WHERE account_id=? AND user_id=?`, accountID, userID).Scan(&cur) == nil
 		if isMember && cur == "owner" {
 			return ErrOwnerRole
+		}
+		if !isMember {
+			if err := checkQuota(context.Background(), tx, accountID, ResourceMembers, 1, 0); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Exec(`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,?)
 			 ON CONFLICT (account_id, user_id) DO UPDATE SET role=excluded.role`, accountID, userID, role)
@@ -289,21 +383,25 @@ func (db *DB) ClaimUnownedAccounts() (int64, error) {
 }
 
 func (db *DB) MakeOwner(accountID, userID int64) error {
-	return db.write(func(tx *sql.Tx) error {
-		var owner int64
-		switch err := tx.QueryRow(`SELECT user_id FROM account_members WHERE account_id=? AND role='owner'`, accountID).Scan(&owner); {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
-			return fmt.Errorf("look up the owner of account %d: %w", accountID, err)
-		case owner == userID:
-			return nil
-		default:
-			return ErrHasOwner
-		}
-		_, err := tx.Exec(`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,'owner')
-			 ON CONFLICT (account_id, user_id) DO UPDATE SET role='owner'`, accountID, userID)
-		return err
-	})
+	return db.write(func(tx *sql.Tx) error { return makeOwner(tx, accountID, userID) })
+}
+
+func makeOwner(tx *sql.Tx, accountID, userID int64) error {
+	var owner int64
+	switch err := tx.QueryRow(`SELECT user_id FROM account_members WHERE account_id=? AND role='owner'`, accountID).Scan(&owner); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("look up the owner of account %d: %w", accountID, err)
+	case owner == userID:
+		return nil
+	default:
+		return ErrHasOwner
+	}
+	if _, err := tx.Exec(`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,'owner')
+		 ON CONFLICT (account_id, user_id) DO UPDATE SET role='owner'`, accountID, userID); err != nil {
+		return fmt.Errorf("make user %d the owner of account %d: %w", userID, accountID, err)
+	}
+	return nil
 }
 
 // RemoveMember drops a user from an account. The owner cannot be removed —
@@ -396,6 +494,8 @@ func (db *DB) ResolveAccount() (string, error) {
 // nothing more. "deleted" is the end of the line and is what the soft-delete
 // already writes.
 const (
+	StatusDeleted   = "deleted"
+	StatusPending   = "pending"   // a user waiting for approval
 	StatusActive    = "active"    // normal
 	StatusReadOnly  = "readonly"  // pull still works; nothing new may be pushed
 	StatusSuspended = "suspended" // nothing serves at all

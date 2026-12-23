@@ -240,7 +240,7 @@ func TestLocalGCEnforcesTheCacheCapAndCacheInfoShowsIt(t *testing.T) {
 		if err := db.PutPath(ca.ID, sh, p); err != nil {
 			t.Fatal(err)
 		}
-		db.TouchPath(ca.ID, sh, now+int64(i), 0)
+		db.TouchPaths(ca.ID, []string{sh}, now+int64(i), 0)
 	}
 	db.Close()
 

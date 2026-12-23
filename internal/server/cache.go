@@ -64,6 +64,10 @@ func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storeHash := strings.TrimSuffix(file, ".narinfo")
+	if !narinfo.ValidStoreHash(storeHash) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
 	ent, err := s.signedNarinfo(r.Context(), c, storeHash)
 	if errors.Is(err, store.ErrNotFound) {
 		s.metrics.narinfoMiss.Add(1)
@@ -73,11 +77,11 @@ func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, err)
 		return
 	}
 	s.metrics.narinfoHit.Add(1)
-	s.touchPath(c.ID, storeHash)
+	s.touches.touch(c.ID, storeHash, timeNow())
 
 	w.Header().Set("Content-Type", "text/x-nix-narinfo")
 	// Cache hard, but key validators on CONTENT, not the store hash: a re-push
@@ -109,7 +113,7 @@ func (s *Server) signedNarinfo(ctx context.Context, c *store.Cache, storeHash st
 	}
 	ent := s.renderNarinfo(c, storeHash, p)
 	if versioned {
-		s.narinfos.put(version, ref, ent, 1)
+		s.narinfos.put(version, ref, ent, ent.weight())
 	}
 	return ent, nil
 }
@@ -220,6 +224,10 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storeHash := strings.TrimSuffix(r.PathValue("id"), ".nar")
+	if !narinfo.ValidStoreHash(storeHash) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
 	p, err := s.narPlan(r.Context(), c, storeHash)
 	if errors.Is(err, errIncompletePath) {
 		// Nothing can serve this path any more, so stop advertising it: the
@@ -235,14 +243,14 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		cacheInternal(w, r, err)
 		return
 	}
 	refs := p.chunks
 
 	// LRU by last pull: a download starting now must not be the next eviction
 	// victim (same bump as narinfo — nix fetches nar right after).
-	s.touchPath(c.ID, storeHash)
+	s.touches.touch(c.ID, storeHash, timeNow())
 
 	// The narinfo advertises Compression: none (FileHash == NarHash). We may
 	// still compress the HTTP transfer via Content-Encoding, which Nix's curl
@@ -268,7 +276,7 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	// the whole transfer costs zero compression CPU and has an exact
 	// Content-Length. Identity/gzip clients pay the decompress (+ gzip).
 	acc := parseAcceptEncoding(r.Header.Get("Accept-Encoding"))
-	body := &narBody{ResponseWriter: w}
+	body := &narBody{ResponseWriter: w, conn: http.NewResponseController(w), timeout: narWriteTimeout}
 	if err := s.streamNar(r.Context(), body, c, refs, p.narSize, acc); err != nil {
 		body.fail(r, err)
 	}
@@ -298,7 +306,7 @@ func (s *Server) streamNar(ctx context.Context, w *narBody, c *store.Cache, refs
 			return werr
 		})
 	}
-	if !acc.allows("gzip") {
+	if !acc.allows("gzip") || !s.startGzip() {
 		w.Header().Set("Content-Length", strconv.FormatUint(narSize, 10))
 		return s.eachChunkOrdered(ctx, refs, s.readAhead(c.Storage), func(raw []byte) error {
 			s.metrics.narBytes.Add(int64(len(raw)))
@@ -306,6 +314,7 @@ func (s *Server) streamNar(ctx context.Context, w *narBody, c *store.Cache, refs
 			return werr
 		})
 	}
+	defer func() { <-s.gzipSem }()
 	w.Header().Set("Content-Encoding", "gzip")
 	gz := pgzip.NewWriter(w)
 	if err := s.eachChunkOrdered(ctx, refs, s.readAhead(c.Storage), func(raw []byte) error {
@@ -318,17 +327,48 @@ func (s *Server) streamNar(ctx context.Context, w *narBody, c *store.Cache, refs
 	return gz.Close()
 }
 
+// startGzip takes a gzip slot if one is free. Compressing holds megabytes per
+// stream and a core, so past the limit a client gets the plain bytes instead.
+func (s *Server) startGzip() bool {
+	select {
+	case s.gzipSem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// narWriteTimeout is how long a client may take over one chunk of a NAR. A
+// download may last hours, but one that stopped reading would hold its buffers
+// for as long as it likes.
+const narWriteTimeout = 5 * time.Minute
+
 type narBody struct {
 	http.ResponseWriter
+	conn    *http.ResponseController
+	timeout time.Duration
 	started bool
 }
 
+func (b *narBody) extend() error {
+	if err := b.conn.SetWriteDeadline(time.Now().Add(b.timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return fmt.Errorf("extend the write deadline: %w", err)
+	}
+	return nil
+}
+
 func (b *narBody) Write(p []byte) (int, error) {
+	if err := b.extend(); err != nil {
+		return 0, err
+	}
 	b.started = true
 	return b.ResponseWriter.Write(p)
 }
 
 func (b *narBody) ReadFrom(r io.Reader) (int64, error) {
+	if err := b.extend(); err != nil {
+		return 0, err
+	}
 	b.started = true
 	return io.Copy(b.ResponseWriter, r)
 }
@@ -354,28 +394,6 @@ func (s *Server) dropPath(cacheID int64, storeHash string, cause error) {
 	if err := s.db.DeletePath(cacheID, storeHash); err != nil {
 		log.Printf("drop path %s: %v", storeHash, err)
 	}
-}
-
-// touchKey is the touched map's key. A struct, not a "<cacheID>/<hash>"
-// string: this runs on every narinfo and NAR request, and a comparable
-// struct key costs no allocation or formatting on the hit path.
-type touchKey struct {
-	cacheID   int64
-	storeHash string
-}
-
-// touchPath bumps a path's LRU stamp at most hourly. The in-memory gate
-// means the hot path (mass narinfo queries on the same paths) costs one
-// sync.Map read instead of a DB read + goroutine per request; the DB write
-// still happens via store.TouchPath's own staleness check.
-func (s *Server) touchPath(cacheID int64, storeHash string) {
-	key := touchKey{cacheID, storeHash}
-	now := timeNow()
-	if v, ok := s.touched.Load(key); ok && now-v.(int64) < 3600 {
-		return
-	}
-	s.touched.Store(key, now)
-	go s.db.TouchPath(cacheID, storeHash, now, 3600)
 }
 
 // addEgress accumulates served bytes for an account in memory. Load before

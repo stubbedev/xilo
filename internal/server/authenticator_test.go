@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,10 +68,10 @@ func (a *authenticator) attest(t *testing.T, challenge string) string {
 	}
 	point := pub.Bytes()[1:]
 	cose, err := webauthncbor.Marshal(webauthncose.EC2PublicKeyData{
-		PublicKeyData: webauthncose.PublicKeyData{KeyType: int64(webauthncose.EllipticKey), Algorithm: int64(webauthncose.AlgES256)},
-		Curve:         int64(webauthncose.P256),
-		XCoord:        point[:32],
-		YCoord:        point[32:],
+		KeyType: int64(webauthncose.EllipticKey), Algorithm: int64(webauthncose.AlgES256),
+		Curve:  int64(webauthncose.P256),
+		XCoord: point[:32],
+		YCoord: point[32:],
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +95,7 @@ func (a *authenticator) assert(t *testing.T, challenge string) string {
 	client := clientData(t, protocol.AssertCeremony, challenge)
 	auth := a.authData(protocol.FlagUserPresent | protocol.FlagUserVerified)
 	clientHash := sha256.Sum256(client)
-	digest := sha256.Sum256(append(auth[:len(auth):len(auth)], clientHash[:]...))
+	digest := sha256.Sum256(append(slices.Clip(auth), clientHash[:]...))
 	sig, err := ecdsa.SignASN1(rand.Reader, a.key, digest[:])
 	if err != nil {
 		t.Fatal(err)

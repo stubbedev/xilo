@@ -130,8 +130,7 @@ func (db *DB) AccountPlan(a *Account) (*Plan, error) {
 // need a distinct-chunk walk per push).
 func (db *DB) AccountLogicalBytes(accountID int64) (int64, error) {
 	var n int64
-	err := db.r.QueryRow(`SELECT COALESCE(SUM(p.nar_size),0) FROM paths p
-		JOIN caches c ON c.id = p.cache_id WHERE c.account_id=?`, accountID).Scan(&n)
+	err := db.r.QueryRow(accountLogicalQuery, accountID).Scan(&n)
 	return n, err
 }
 
@@ -166,6 +165,10 @@ func (db *DB) Setting(key string) string {
 // SettingInstanceCap is the instance rule holding the ceiling on total stored
 // bytes across every cache.
 const SettingInstanceCap = "instance_max_bytes"
+
+// SettingCacheRetention is the instance rule holding the seconds a new cache
+// keeps a path.
+const SettingCacheRetention = "default_retention"
 
 // SettingInt reads a rule as a non-negative count of bytes or seconds. Zero
 // (and anything unparseable) means "no rule", which is the default for all of

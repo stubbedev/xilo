@@ -365,6 +365,13 @@
       "type": "integer",
       "description": "Number of trusted reverse-proxy hops in front of xilo. The real client\nIP for rate limiting is read as the Nth-from-last entry of\nX-Forwarded-For (the entry your proxy appends), so a client cannot forge\nit by sending its own leftmost entries. 0 (default) trusts one colocated\nproxy; set 2+ for chained proxies (each must append, not overwrite, XFF);\n-1 disables proxy trust entirely and keys on the raw socket peer."
     },
+    "trusted_proxies": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array",
+      "description": "Networks (CIDR, or a single address) a reverse proxy may connect from.\nOnly a peer in one of them has its X-Forwarded-For or X-Real-IP believed.\nEmpty = any loopback, private or link-local address, which on a shared\nnetwork lets every neighbour name its own IP; list the proxy's address\nthere instead."
+    },
     "security": {
       "properties": {
         "skip_upload_verify": {
@@ -436,6 +443,7 @@
     "parallelism",
     "upstream_keys",
     "trusted_proxy_hops",
+    "trusted_proxies",
     "security",
     "limits",
     "logging",

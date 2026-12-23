@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ type DB struct {
 	global           Global
 	globalAt         time.Time
 	globalRefreshing atomic.Bool
+	chunks           *chunkGuard
 }
 
 type wtask struct {
@@ -61,7 +63,40 @@ func Open(path string) (*DB, error) { return open(path, 1) }
 // acknowledged push survives power loss, at a per-write latency cost.
 func OpenDurable(path string) (*DB, error) { return open(path, 2) }
 
+const dbFileMode = 0o600
+
+// restrictFile makes a database file unreadable to other users before SQLite
+// opens it: it holds signing keys and password hashes. SQLite gives the -wal and
+// -shm files the mode of the main one. Group access an operator granted stays.
+func restrictFile(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, dbFileMode)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", path, err)
+	}
+	f.Close()
+	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+		info, err := os.Stat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("check the mode of %s: %w", name, err)
+		}
+		mode := info.Mode().Perm()
+		if mode&0o007 == 0 {
+			continue
+		}
+		if err := os.Chmod(name, mode&^0o007); err != nil {
+			return fmt.Errorf("make %s unreadable to other users: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func open(path string, sync int) (*DB, error) {
+	if err := restrictFile(path); err != nil {
+		return nil, err
+	}
 	connector, err := newStmtConnector(fmt.Sprintf("file:%s%s%d)", path, pragmaBase, sync))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -87,7 +122,7 @@ func open(path string, sync int) (*DB, error) {
 		r.Close()
 		return nil, err
 	}
-	db := &DB{r: r, wr: make(chan wtask), wal: wal}
+	db := &DB{r: r, wr: make(chan wtask), wal: wal, chunks: newChunkGuard()}
 	go db.writer(w)
 	return db, nil
 }
@@ -108,7 +143,7 @@ func OpenPostgres(dsn string) (*DB, error) {
 		pool.Close()
 		return nil, err
 	}
-	return &DB{r: pool, pg: true}, nil
+	return &DB{r: pool, pg: true, chunks: newChunkGuard()}, nil
 }
 
 func (db *DB) writer(w *sql.DB) {

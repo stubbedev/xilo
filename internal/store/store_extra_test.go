@@ -927,5 +927,5 @@ func TestUseAfterClose(t *testing.T) {
 	if db.UsersExist() {
 		t.Fatal("UsersExist after close should be false")
 	}
-	db.TouchPath(c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1, 1) // must not panic
+	db.TouchPaths(c.ID, []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, 1, 1) // must not panic
 }

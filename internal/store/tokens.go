@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Perms carried by tokens. pull/push gate the cache protocol; the rest gate
@@ -55,6 +57,19 @@ type Token struct {
 	Created   int64
 }
 
+var ErrBadTokenScope = errors.New("invalid token scope")
+
+const maxTokenName = 128
+
+// ErrBadTokenName refuses a name a terminal, a mail or a log line would not show
+// as it is.
+var ErrBadTokenName = fmt.Errorf("token names are at most %d bytes of printable text", maxTokenName)
+
+func validTokenName(s string) bool {
+	return len(s) <= maxTokenName && utf8.ValidString(s) &&
+		!strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 // CreateToken generates a new secret (returned ONCE, only its hash is
 // stored). A token is valid for exactly one cache: an instance token
 // (accountID 0) names it "account/cache", an account token by its bare name.
@@ -71,8 +86,16 @@ func (db *DB) CreateToken(accountID int64, name string, caches, perms []string, 
 	if caches, err = scopeOne(accountID, caches, perms); err != nil {
 		return "", nil, err
 	}
+	if !validTokenName(name) {
+		return "", nil, ErrBadTokenName
+	}
 	t = &Token{AccountID: accountID, Name: name, Caches: caches, Perms: perms, Expires: expires, Created: time.Now().Unix()}
 	err = db.write(func(tx *sql.Tx) error {
+		if accountID != 0 {
+			if err := lockAccount(tx, accountID); err != nil {
+				return err
+			}
+		}
 		return tx.QueryRow(
 			`INSERT INTO tokens (account_id,name,hash,caches,perms,revoked,expires,created) VALUES (?,?,?,?,?,0,?,?) RETURNING id`,
 			t.AccountID, t.Name, db.HashToken(secret), strings.Join(caches, ","), strings.Join(perms, ","), t.Expires, t.Created).Scan(&t.ID)
@@ -149,6 +172,9 @@ func (db *DB) GetToken(id int64) (*Token, error) {
 // UpdateToken rewrites a token's metadata (name, scope, perms, expiry). The
 // secret itself is immutable — rotating credentials means a new token.
 func (db *DB) UpdateToken(id int64, name string, caches, perms []string, expires int64) error {
+	if !validTokenName(name) {
+		return ErrBadTokenName
+	}
 	if perms = ExpandPerms(perms); len(perms) == 0 {
 		perms = []string{"pull"}
 	}
@@ -234,14 +260,14 @@ func scopeOne(accountID int64, caches, perms []string) ([]string, error) {
 		return []string{"*"}, nil
 	}
 	if len(caches) != 1 || caches[0] == "*" || strings.HasSuffix(caches[0], "/*") {
-		return nil, errors.New("token scope must name exactly one cache")
+		return nil, fmt.Errorf("%w: name exactly one cache", ErrBadTokenScope)
 	}
 	c := caches[0]
 	if accountID == 0 && !strings.Contains(c, "/") {
-		return nil, errors.New("instance token scope must be account/cache: " + c)
+		return nil, fmt.Errorf("%w: an instance token takes account/cache, got %q", ErrBadTokenScope, c)
 	}
 	if accountID != 0 && strings.Contains(c, "/") {
-		return nil, errors.New("account token scope must be a bare cache name: " + c)
+		return nil, fmt.Errorf("%w: an account token takes a bare cache name, got %q", ErrBadTokenScope, c)
 	}
 	return caches, nil
 }

@@ -362,7 +362,10 @@ func guardForms(h http.Handler) http.Handler {
 			uiFail(w, r, http.StatusForbidden, views.T(r.Context(), "err.crossorigin"), nil)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxFormBody)
+		if err := bufferBody(w, r, maxFormBody); err != nil {
+			uiFail(w, r, bodyErrorStatus(err), views.T(r.Context(), "err.badbody"), err)
+			return
+		}
 		h.ServeHTTP(w, r)
 	})
 }
@@ -857,7 +860,7 @@ func (s *Server) renderInstance(w http.ResponseWriter, r *http.Request, flash vi
 		Nav: s.nav(r, u), Flash: flash,
 		SelfService:   s.cfg.SelfService,
 		InstanceCap:   s.db.SettingInt(store.SettingInstanceCap),
-		DefaultRetain: s.defaultRetention(),
+		DefaultRetain: s.db.SettingInt(store.SettingCacheRetention),
 		MaxTokenTTL:   s.db.SettingInt(settingMaxTokenTTL),
 		DefaultPlan:   s.defaultPlan(),
 	}
@@ -964,17 +967,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := r.FormValue("new")
-	if len(next) > 72 {
-		// bcrypt rejects inputs past 72 bytes; catch it as a validation error
-		// rather than a 500 from GenerateFromPassword below.
-		s.accountFlash(w, r, views.T(r.Context(), "flash.pwlong"))
+	if err := store.ValidPassword(next); err != nil {
+		s.flashStore(w, r, "/admin/account", err)
 		return
 	}
-	switch pwState(next, r.FormValue("confirm")) {
-	case "short", "":
-		s.accountFlash(w, r, views.T(r.Context(), "flash.pwshort"))
-		return
-	case "mismatch":
+	if pwState(next, r.FormValue("confirm")) == "mismatch" {
 		s.accountFlash(w, r, views.T(r.Context(), "flash.pwmismatch"))
 		return
 	}
@@ -983,8 +980,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		uiError(w, r, err)
 		return
 	}
-	if err := s.db.SetUserPassword(u.ID, string(nh)); err != nil {
-		uiError(w, r, err)
+	if err := s.db.ReplaceUserPassword(u.ID, u.PassHash, string(nh)); err != nil {
+		s.flashStore(w, r, "/admin/account", err)
 		return
 	}
 	// Invalidate every existing session (a stolen cookie must not outlive the
@@ -1006,7 +1003,7 @@ func pwState(pw, confirm string) string {
 	if pw == "" {
 		return ""
 	}
-	if len(pw) < 8 {
+	if len(pw) < store.MinPassword {
 		return "short"
 	}
 	if confirm != "" && confirm != pw {
@@ -1306,11 +1303,13 @@ func formSeconds(r *http.Request, name string) (secs int64, ok bool) {
 	default:
 		mult = 3600 // h
 	}
-	return int64(n * mult), true
+	return int64(min(n*mult, float64(store.MaxRetention))), true
 }
 
 // formBytes reads a "<name>_value" + "<name>_unit" (MiB|GiB|TiB) pair with the
 // same empty-keeps-current contract as formSeconds.
+const maxFormBytes = 1 << 62
+
 func formBytes(r *http.Request, name string) (bytes int64, ok bool) {
 	v := strings.TrimSpace(r.FormValue(name + "_value"))
 	if v == "" {
@@ -1329,7 +1328,7 @@ func formBytes(r *http.Request, name string) (bytes int64, ok bool) {
 	default:
 		shift = 30 // GiB
 	}
-	return int64(n * float64(int64(1)<<shift)), true
+	return int64(min(n*float64(int64(1)<<shift), maxFormBytes)), true
 }
 
 // clampPriority bounds a form priority to [1,100]; fallback for absent/invalid.
@@ -1367,15 +1366,12 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 	// Instance admins may create caches anywhere (minting the account on the
 	// fly); everyone else only inside accounts they administer, within plan
 	// quota.
+	limits := store.NoLimits
 	if !u.Superadmin() {
+		limits = store.PlanLimits
 		acc, err := s.db.GetAccount(ns)
 		if err != nil || !s.canManage(u, acc.ID) {
 			s.flashRedirect(w, r, "/admin", views.T(r.Context(), "flash.notadmin"))
-			return
-		}
-		if err := s.checkCacheQuota(r.Context(), acc); err != nil {
-			// The quota message is itself a catalog string (quota.caches).
-			s.flashRedirect(w, r, "/admin", err.Error())
 			return
 		}
 	}
@@ -1386,20 +1382,11 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 		uiFail(w, r, http.StatusBadRequest, views.T(r.Context(), "err.storage"), err)
 		return
 	}
-	c, err := s.db.CreateCache(ns, name, public, priority)
-	if err == nil {
-		if retain := s.defaultRetention(); retain > 0 {
-			if err := s.db.UpdateCache(c.ID, c.Public, c.Priority, retain, c.MaxBytes); err == nil {
-				c.Retention = retain
-			}
-		}
-	}
+	c, err := s.db.AddCache(store.CacheSpec{
+		Account: ns, Name: name, Storage: stName, Public: public, Priority: priority, Limits: limits,
+	})
 	if err != nil {
 		s.flashStore(w, r, "/admin", err)
-		return
-	}
-	if err := s.assignStorage(c, stName); err != nil {
-		uiError(w, r, err)
 		return
 	}
 	s.flashRedirect(w, r, "/admin/cache/"+c.Ref(), views.Tf(r.Context(), "flash.cachecreated", c.Ref()))
@@ -1951,40 +1938,6 @@ func (s *Server) flashErr(w http.ResponseWriter, r *http.Request, path, msg stri
 	s.flashRedirect(w, r, path, msg)
 }
 
-// storeMsg is the store's user-facing refusals and the catalog key each one
-// reads as. The sentinel carries English for the CLI and the log; the page
-// gets the translation.
-var storeMsg = []struct {
-	err error
-	key string
-}{
-	{store.ErrOwnWorkspace, "flash.ownworkspace"},
-	{store.ErrBadStatus, "flash.badstatus"},
-	{store.ErrBadRole, "flash.badrole"},
-	{store.ErrOwnerRole, "flash.ownerrole"},
-	{store.ErrHasOwner, "flash.hasowner"},
-	{store.ErrOwnerLocked, "flash.ownerlocked"},
-	{store.ErrPlanInUse, "flash.planinuse"},
-	{store.ErrNameTaken, "flash.nametaken"},
-	{store.ErrBadCacheName, "flash.badname"},
-	{store.ErrTOTPEnabled, "flash.totpalready"},
-	{store.ErrSlugReserved, "flash.slugreserved"},
-	{store.ErrNotFound, "flash.nouser"},
-}
-
-// flashStore lands a failed write back on path. A refusal the user can act on
-// gets its own sentence; anything else is an internal failure, so it gets the
-// generic one and the detail goes to the log.
-func (s *Server) flashStore(w http.ResponseWriter, r *http.Request, path string, err error) {
-	for _, m := range storeMsg {
-		if errors.Is(err, m.err) {
-			s.flashRedirect(w, r, path, views.T(r.Context(), m.key))
-			return
-		}
-	}
-	s.flashErr(w, r, path, views.T(r.Context(), "flash.savefailed"), err)
-}
-
 // flashRedirect stores a one-shot flash in a cookie and 303-redirects (PRG:
 // a refresh re-fetches the page instead of re-executing the action). Never
 // used for secrets — those render directly and are shown exactly once.
@@ -2084,8 +2037,8 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		s.instanceFlash(w, r, views.T(r.Context(), "flash.emailreq"))
 		return
 	}
-	if len(pw) < 8 {
-		s.instanceFlash(w, r, views.T(r.Context(), "flash.pwshort"))
+	if err := store.ValidPassword(pw); err != nil {
+		s.flashStore(w, r, "/admin/settings", err)
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
@@ -2128,12 +2081,8 @@ func (s *Server) handleUserReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pw := r.FormValue("password")
-	if len(pw) < 8 {
-		s.instanceFlash(w, r, views.T(r.Context(), "flash.pwshort"))
-		return
-	}
-	if len(pw) > 72 {
-		s.instanceFlash(w, r, views.T(r.Context(), "flash.pwlong"))
+	if err := store.ValidPassword(pw); err != nil {
+		s.flashStore(w, r, "/admin/settings", err)
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
@@ -2188,21 +2137,9 @@ func (s *Server) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
-	if name == "" || strings.ContainsAny(name, "/ ") {
-		s.orgsFlash(w, r, views.T(r.Context(), "flash.badorgname"))
+	if _, err := s.db.CreateOrg(name, s.currentUser(r).ID, noPlan); err != nil {
+		s.flashStore(w, r, "/admin/orgs", err)
 		return
-	}
-	org, err := s.db.EnsureAccount(name, "org")
-	if errors.Is(err, store.ErrSlugReserved) {
-		s.orgsFlash(w, r, views.T(r.Context(), "flash.nametaken"))
-		return
-	}
-	if err != nil {
-		uiError(w, r, err)
-		return
-	}
-	if u := s.currentUser(r); u != nil {
-		_ = s.db.MakeOwner(org.ID, u.ID)
 	}
 	s.orgsFlash(w, r, views.Tf(r.Context(), "flash.orgready", name))
 }
@@ -2247,7 +2184,7 @@ func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request) {
 		s.flashStore(w, r, "/admin/org/"+ns.Slug, err)
 		return
 	}
-	go s.runGC(context.Background(), 0)
+	s.sweepSoon()
 	s.orgsFlash(w, r, views.Tf(r.Context(), "flash.orgdeleted", ns.Slug))
 }
 
@@ -2295,13 +2232,6 @@ func (s *Server) handleSetMember(w http.ResponseWriter, r *http.Request) {
 		role = "admin"
 	}
 	previous := s.db.MemberRole(ns.ID, target.ID)
-	if previous == "" { // adding, not editing
-		if err := s.checkMemberQuota(r.Context(), ns); err != nil {
-			// The quota message is itself a catalog string (quota.members).
-			s.flashRedirect(w, r, "/admin/org/"+ns.Slug, err.Error())
-			return
-		}
-	}
 	if err := s.db.SetMember(ns.ID, target.ID, role); err != nil {
 		s.flashStore(w, r, "/admin/org/"+ns.Slug, err)
 		return
