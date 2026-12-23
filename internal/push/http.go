@@ -136,9 +136,9 @@ func (c *Client) missing(ctx context.Context, endpoint string, hashes []string) 
 	return c.missingReq(ctx, endpoint, api.MissingReq{Hashes: hashes})
 }
 
-// missingPaths asks which store paths the cache lacks, sending each path's NAR
-// hash so the server can adopt one an identical path elsewhere on its storage
-// backend already covers (then it comes back as present and we never dump it).
+// missingPaths asks which store paths the cache lacks, sending each path's
+// fingerprint so the server can adopt one an identical path elsewhere on its
+// storage backend already covers (then it comes back as present and we never dump it).
 func (c *Client) missingPaths(ctx context.Context, refs []api.PathRef) ([]string, error) {
 	hashes := make([]string, len(refs))
 	for i, ref := range refs {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stubbedev/xilo/internal/chunk"
+	"github.com/stubbedev/xilo/internal/narinfo"
 )
 
 const testStoreHash = "abcdfghijklmnpqrsvwxyz0123456789"
@@ -64,11 +65,11 @@ func TestManifestParamsNamespaced(t *testing.T) {
 	isolateState(t)
 	a := chunk.Params{MinSize: 64, AvgSize: 256, MaxSize: 1024}
 	b := chunk.Params{MinSize: 128, AvgSize: 512, MaxSize: 2048}
-	saveManifest(a, testStoreHash, "sha256:x", []string{hex64(3)})
-	if got := loadManifest(b, testStoreHash, "sha256:x"); got != nil {
+	saveManifest(a, testStoreHash, narHashX, []string{hex64(3)})
+	if got := loadManifest(b, testStoreHash, narHashX); got != nil {
 		t.Fatalf("manifest leaked across chunking params: %v", got)
 	}
-	if got := loadManifest(a, testStoreHash, "sha256:x"); len(got) != 1 {
+	if got := loadManifest(a, testStoreHash, narHashX); len(got) != 1 {
 		t.Fatalf("own params lost the manifest: %v", got)
 	}
 }
@@ -79,8 +80,8 @@ func TestManifestRejectsBadInput(t *testing.T) {
 
 	// A store hash that isn't one must never become a path component.
 	for _, bad := range []string{"", "../escape", "short", strings.Repeat("e", 32), "/abs"} {
-		saveManifest(p, bad, "sha256:x", []string{hex64(1)})
-		if got := loadManifest(p, bad, "sha256:x"); got != nil {
+		saveManifest(p, bad, narHashX, []string{hex64(1)})
+		if got := loadManifest(p, bad, narHashX); got != nil {
 			t.Fatalf("bad store hash %q accepted: %v", bad, got)
 		}
 	}
@@ -93,13 +94,13 @@ func TestManifestRejectsBadInput(t *testing.T) {
 		}
 	}
 
-	saveManifest(p, testStoreHash, "sha256:x", nil) // empty list is not a manifest
-	if got := loadManifest(p, testStoreHash, "sha256:x"); got != nil {
+	saveManifest(p, testStoreHash, narHashX, nil) // empty list is not a manifest
+	if got := loadManifest(p, testStoreHash, narHashX); got != nil {
 		t.Fatalf("empty manifest stored: %v", got)
 	}
 	// A NAR hash with a newline would forge extra lines.
 	saveManifest(p, testStoreHash, "sha256:x\n"+hex64(9), []string{hex64(1)})
-	if got := loadManifest(p, testStoreHash, "sha256:x"); got != nil {
+	if got := loadManifest(p, testStoreHash, narHashX); got != nil {
 		t.Fatalf("newline in the NAR hash accepted: %v", got)
 	}
 }
@@ -121,7 +122,7 @@ func TestManifestRejectsCorruptFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, testStoreHash), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got := loadManifest(p, testStoreHash, "sha256:x"); got != nil {
+		if got := loadManifest(p, testStoreHash, narHashX); got != nil {
 			t.Fatalf("%s accepted: %v", name, got)
 		}
 	}
@@ -133,8 +134,8 @@ func TestManifestNoStateDir(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
 	p := chunk.Default()
 	// No usable cache dir: every call is a silent no-op, never a panic.
-	saveManifest(p, testStoreHash, "sha256:x", []string{hex64(1)})
-	if got := loadManifest(p, testStoreHash, "sha256:x"); got != nil {
+	saveManifest(p, testStoreHash, narHashX, []string{hex64(1)})
+	if got := loadManifest(p, testStoreHash, narHashX); got != nil {
 		t.Fatalf("got %v with no state dir", got)
 	}
 	pruneState(p)
@@ -262,11 +263,11 @@ func TestWriteFileAtomicOverwrites(t *testing.T) {
 }
 
 func TestValidHash(t *testing.T) {
-	if !validHash(testStoreHash) {
+	if !narinfo.ValidStoreHash(testStoreHash) {
 		t.Fatal("valid nix base32 store hash rejected")
 	}
 	for _, bad := range []string{"", "short", strings.Repeat("a", 33), "eeee" + testStoreHash[4:], "ABCD" + testStoreHash[4:], "../" + testStoreHash[3:]} {
-		if validHash(bad) {
+		if narinfo.ValidStoreHash(bad) {
 			t.Fatalf("accepted %q", bad)
 		}
 	}

@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -264,6 +265,8 @@ func (db *DB) UserTOTP(id int64) (secret []byte, enabled bool, err error) {
 	return secret, e != 0, err
 }
 
+var ErrTOTPEnabled = errors.New("two-factor authentication is already enabled")
+
 // SetUserTOTPSecret stores a freshly-generated secret (not yet enabled).
 func (db *DB) SetUserTOTPSecret(id int64, secret []byte) error {
 	sealed, err := db.seal(secret)
@@ -271,8 +274,18 @@ func (db *DB) SetUserTOTPSecret(id int64, secret []byte) error {
 		return err
 	}
 	return db.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0 WHERE id=?`, sealed, id)
-		return err
+		res, err := tx.Exec(`UPDATE users SET totp_secret=? WHERE id=? AND totp_enabled=0`, sealed, id)
+		if err != nil {
+			return fmt.Errorf("store totp secret of user %d: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("store totp secret of user %d: %w", id, err)
+		}
+		if n == 0 {
+			return ErrTOTPEnabled
+		}
+		return nil
 	})
 }
 

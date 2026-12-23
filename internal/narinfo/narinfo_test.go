@@ -232,3 +232,75 @@ func TestValidStorePathRejectsInjection(t *testing.T) {
 		t.Fatal("ValidStoreName accepted a name with a space")
 	}
 }
+
+func TestValidStorePath(t *testing.T) {
+	const hash = "0123456789abcdfghijklmnpqrsvwxyz"
+	for s, want := range map[string]bool{
+		hash + "-name":                       true,
+		hash + "-a+b-c._d?=1":                true,
+		hash + "-":                           false,
+		hash:                                 false,
+		"":                                   false,
+		hash[1:] + "-name":                   false,
+		hash + "0-name":                      false,
+		"e" + hash[1:] + "-name":             false,
+		"A" + hash[1:] + "-name":             false,
+		hash + "-name\n":                     false,
+		hash + "-na me":                      false,
+		hash + "-na/me":                      false,
+		hash + "-n\u00e4me":                  false,
+		hash + "-name\x00":                   false,
+		StoreDir + "/" + hash + "-name":      false,
+		strings.Repeat("-", 32) + "-name":    false,
+		hash + "-" + strings.Repeat("a", 99): true,
+	} {
+		if got := ValidStoreName(s); got != want {
+			t.Errorf("ValidStoreName(%q) = %v", s, got)
+		}
+		if got := ValidStorePath(StoreDir + "/" + s); got != want {
+			t.Errorf("ValidStorePath(%q) = %v", s, got)
+		}
+		if ValidStorePath(s) && !strings.HasPrefix(s, StoreDir) {
+			t.Errorf("ValidStorePath(%q) without the store directory", s)
+		}
+	}
+}
+
+func TestValidPublicKey(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	for s, want := range map[string]bool{
+		"host/acct/cache-1:" + key:              true,
+		"cache.nixos.org-1:" + key:              true,
+		"":                                      false,
+		key:                                     false,
+		":" + key:                               false,
+		"name:":                                 false,
+		"name:" + key[:40]:                      false,
+		"name:" + key + "\nsubstituters = evil": false,
+		"name:" + key[:20] + "\n" + key[20:]:    false,
+		"two names:" + key:                      false,
+		"a:" + key + " b:" + key:                false,
+		"#name:" + key:                          false,
+		"na\x1bme:" + key:                       false,
+		"name:extra:" + key:                     false,
+		"name:" + strings.Replace(key, "=", "", 1): false,
+	} {
+		if got := ValidPublicKey(s); got != want {
+			t.Errorf("ValidPublicKey(%q) = %v", s, got)
+		}
+	}
+}
+
+func TestFingerprintDigestCoversEveryField(t *testing.T) {
+	base := FingerprintDigest("/p", "h", 1, []string{"a", "b"})
+	for name, other := range map[string]string{
+		"path": FingerprintDigest("/q", "h", 1, []string{"a", "b"}),
+		"hash": FingerprintDigest("/p", "i", 1, []string{"a", "b"}),
+		"size": FingerprintDigest("/p", "h", 2, []string{"a", "b"}),
+		"refs": FingerprintDigest("/p", "h", 1, []string{"a"}),
+	} {
+		if other == base {
+			t.Errorf("%s is not part of the digest", name)
+		}
+	}
+}

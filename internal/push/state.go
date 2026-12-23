@@ -17,6 +17,7 @@ import (
 
 	"github.com/stubbedev/xilo/internal/bloom"
 	"github.com/stubbedev/xilo/internal/chunk"
+	"github.com/stubbedev/xilo/internal/narinfo"
 )
 
 // manifestMaxAge prunes manifests untouched for this long. Store paths are
@@ -57,7 +58,7 @@ func manifestDir(p chunk.Params) string {
 // whose contents don't match the NAR hash being claimed.
 func loadManifest(p chunk.Params, storeHash, narHash string) []string {
 	dir := manifestDir(p)
-	if dir == "" || !validHash(storeHash) || narHash == "" {
+	if dir == "" || !narinfo.ValidStoreHash(storeHash) || narHash == "" {
 		return nil
 	}
 	data, err := os.ReadFile(filepath.Join(dir, storeHash))
@@ -78,7 +79,7 @@ func loadManifest(p chunk.Params, storeHash, narHash string) []string {
 
 func saveManifest(p chunk.Params, storeHash, narHash string, chunks []string) {
 	dir := manifestDir(p)
-	if dir == "" || !validHash(storeHash) || narHash == "" || len(chunks) == 0 {
+	if dir == "" || !narinfo.ValidStoreHash(storeHash) || narHash == "" || len(chunks) == 0 {
 		return
 	}
 	if strings.ContainsAny(narHash, "\n\r") {
@@ -113,7 +114,7 @@ func pruneState(p chunk.Params) {
 	cutoff := time.Now().Add(-manifestMaxAge)
 	for _, e := range entries {
 		fi, err := e.Info()
-		if err != nil || !validHash(e.Name()) || fi.ModTime().After(cutoff) {
+		if err != nil || !narinfo.ValidStoreHash(e.Name()) || fi.ModTime().After(cutoff) {
 			continue
 		}
 		os.Remove(filepath.Join(dir, e.Name()))
@@ -231,20 +232,6 @@ func WriteFileAtomic(path string, data []byte) error {
 		return fmt.Errorf("write %s: %w", path, errors.Join(err, os.Remove(name)))
 	}
 	return nil
-}
-
-// validHash guards path construction: a store hash reaches us from nix output
-// and must never contain a separator.
-func validHash(s string) bool {
-	if len(s) != 32 {
-		return false
-	}
-	for _, r := range s {
-		if !strings.ContainsRune("0123456789abcdfghijklmnpqrsvwxyz", r) { // nix base32
-			return false
-		}
-	}
-	return true
 }
 
 func validChunkHash(s string) bool {

@@ -100,6 +100,20 @@ func TestAdoptCandidates(t *testing.T) {
 		}
 	})
 
+	t.Run("skips caches under a suspended account", func(t *testing.T) {
+		if err := db.SetAccountStatus(a.AccountID, StatusSuspended); err != nil {
+			t.Fatal(err)
+		}
+		defer db.SetAccountStatus(a.AccountID, StatusActive)
+		got, err := db.AdoptCandidates(testStorage, b.ID, []string{sh})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("candidates = %d, want 0 for a suspended account", len(got))
+		}
+	})
+
 	// A cache whose account is soft-deleted must never be an adoption source:
 	// its bytes are on their way out and it no longer serves anyone.
 	t.Run("skips caches under a deleted account", func(t *testing.T) {

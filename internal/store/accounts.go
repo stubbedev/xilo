@@ -177,6 +177,16 @@ func (db *DB) UserAccounts(userID int64) ([]Account, error) {
 	return db.listAccounts(userAccountsQuery, userID)
 }
 
+const ownedAccountsQuery = `SELECT a.id, a.slug, a.kind, a.plan_id, a.created FROM accounts a
+		JOIN account_members m ON m.account_id = a.id
+		WHERE m.user_id=? AND m.role='owner' AND a.status<>'deleted' ORDER BY a.slug`
+
+// OwnedAccounts lists the accounts a user owns, leaving out those someone else
+// added them to.
+func (db *DB) OwnedAccounts(userID int64) ([]Account, error) {
+	return db.listAccounts(ownedAccountsQuery, userID)
+}
+
 func (db *DB) listAccounts(q string, args ...any) ([]Account, error) {
 	rows, err := db.r.Query(q, args...)
 	if err != nil {

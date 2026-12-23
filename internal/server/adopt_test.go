@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stubbedev/xilo/internal/api"
+	"github.com/stubbedev/xilo/internal/narinfo"
+	"github.com/stubbedev/xilo/internal/store"
 )
 
 // missingPaths posts get-missing-paths (with NAR hashes, so adoption can fire)
@@ -58,16 +60,16 @@ func TestAdoptPathAcrossCaches(t *testing.T) {
 	_, narHash, _ := fakeNar(data)
 	pushFake(t, ts, "src", h32, data, "")
 
-	// dst is empty: without the NAR hash the path is simply missing.
+	// dst is empty: without the fingerprint the path is simply missing.
 	if got := missingPaths(t, ts, "dst", "", []api.PathRef{{Hash: h32}}); len(got) != 1 {
-		t.Fatalf("without a NarHash: missing = %v, want the path to stay missing", got)
+		t.Fatalf("without a fingerprint: missing = %v, want the path to stay missing", got)
 	}
 	if _, err := db.GetPath(context.Background(), dst.ID, h32); err == nil {
 		t.Fatal("path registered in dst without adoption")
 	}
 
-	// With the NAR hash, the server adopts it.
-	if got := missingPaths(t, ts, "dst", "", []api.PathRef{{Hash: h32, NarHash: narHash}}); len(got) != 0 {
+	// With the fingerprint, the server adopts it.
+	if got := missingPaths(t, ts, "dst", "", []api.PathRef{fakeRef(h32, data)}); len(got) != 0 {
 		t.Fatalf("missing = %v, want none (adopted)", got)
 	}
 	p, err := db.GetPath(context.Background(), dst.ID, h32)
@@ -123,15 +125,34 @@ func TestAdoptRejects(t *testing.T) {
 		}
 	}
 
-	// A NAR hash that doesn't match the stored one: the contents differ, so
-	// adopting would serve bytes the pusher never had.
-	t.Run("narHash mismatch", func(t *testing.T) {
-		_, other, _ := fakeNar([]byte("different bytes entirely"))
-		notAdopted(t, []api.PathRef{{Hash: h32, NarHash: other}})
-	})
+	path := fakeStorePath(h32)
+	size := uint64(len(data))
+	for name, fingerprint := range map[string]string{
+		"contents":     fakeRef(h32, []byte("different bytes entirely")).Fingerprint,
+		"store path":   narinfo.FingerprintDigest(path+"-other", narHash, size, nil),
+		"size":         narinfo.FingerprintDigest(path, narHash, size+1, nil),
+		"references":   narinfo.FingerprintDigest(path, narHash, size, []string{h32b + "-dep"}),
+		"not a digest": "nonsense",
+		"absent":       "",
+	} {
+		t.Run("fingerprint differs in "+name, func(t *testing.T) {
+			notAdopted(t, []api.PathRef{{Hash: h32, Fingerprint: fingerprint}})
+		})
+	}
 
-	t.Run("malformed narHash", func(t *testing.T) {
-		notAdopted(t, []api.PathRef{{Hash: h32, NarHash: "not-a-hash"}})
+	t.Run("source account suspended", func(t *testing.T) {
+		acc := mustAccount(t, db, "default")
+		if err := db.SetAccountStatus(acc.ID, store.StatusSuspended); err != nil {
+			t.Fatal(err)
+		}
+		defer db.SetAccountStatus(acc.ID, store.StatusActive)
+		cands, err := db.AdoptCandidates(store.DefaultStorage, dst.ID, []string{h32})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cands) != 0 {
+			t.Fatalf("a suspended account's paths are offered for adoption: %+v", cands)
+		}
 	})
 
 	// Only paths the server actually reported missing are adoption candidates;
@@ -139,7 +160,7 @@ func TestAdoptRejects(t *testing.T) {
 	t.Run("hash not in the missing set", func(t *testing.T) {
 		body, _ := json.Marshal(api.MissingReq{
 			Hashes: []string{h32b},
-			Paths:  []api.PathRef{{Hash: h32, NarHash: narHash}},
+			Paths:  []api.PathRef{fakeRef(h32, data)},
 		})
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/c/default/dst/api/get-missing-paths", bytes.NewReader(body))
 		resp, err := http.DefaultClient.Do(req)
@@ -162,7 +183,7 @@ func TestAdoptRejects(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.SetCacheStorage(src.ID, "default")
-		notAdopted(t, []api.PathRef{{Hash: h32, NarHash: narHash}})
+		notAdopted(t, []api.PathRef{fakeRef(h32, data)})
 	})
 
 	// Chunks gone (swept between the push and the adoption): adopting would
@@ -172,7 +193,7 @@ func TestAdoptRejects(t *testing.T) {
 		if err := db.DeleteChunkRows("default", []string{chunkHash}); err != nil {
 			t.Fatal(err)
 		}
-		notAdopted(t, []api.PathRef{{Hash: h32, NarHash: narHash}})
+		notAdopted(t, []api.PathRef{fakeRef(h32, data)})
 	})
 }
 
@@ -189,11 +210,10 @@ func TestAdoptRequiresPullOnSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("private source bytes")
-	_, narHash, _ := fakeNar(data)
 	privPush, _, _ := db.CreateToken(0, "privpush", []string{"default/priv"}, []string{"push"}, 0)
 	pushFake(t, ts, "priv", h32, data, privPush)
 
-	refs := []api.PathRef{{Hash: h32, NarHash: narHash}}
+	refs := []api.PathRef{fakeRef(h32, data)}
 
 	// A token that may push to mine but not pull priv: no adoption.
 	pushOnly, _, _ := db.CreateToken(0, "dstpush", []string{"default/mine"}, []string{"push"}, 0)
@@ -233,11 +253,10 @@ func TestAdoptWithPullScopedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("shared source bytes")
-	_, narHash, _ := fakeNar(data)
 	privPush, _, _ := db.CreateToken(0, "privpush", []string{"default/priv"}, []string{"push"}, 0)
 	pushFake(t, ts, "priv", h32, data, privPush)
 
-	refs := []api.PathRef{{Hash: h32, NarHash: narHash}}
+	refs := []api.PathRef{fakeRef(h32, data)}
 	req := func(token string) *http.Request {
 		r, _ := http.NewRequest(http.MethodPost, "/", nil)
 		if token != "" {
@@ -271,11 +290,10 @@ func TestAdoptFromPublicSourceNeedsNoPullToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("public bytes")
-	_, narHash, _ := fakeNar(data)
 	pushFake(t, ts, "pub", h32, data, "")
 
 	pushOnly, _, _ := db.CreateToken(0, "p", []string{"default/mine"}, []string{"push"}, 0)
-	if got := missingPaths(t, ts, "mine", pushOnly, []api.PathRef{{Hash: h32, NarHash: narHash}}); len(got) != 0 {
+	if got := missingPaths(t, ts, "mine", pushOnly, []api.PathRef{fakeRef(h32, data)}); len(got) != 0 {
 		t.Fatalf("missing = %v, want adopted from the public cache", got)
 	}
 	if _, err := db.GetPath(context.Background(), dst.ID, h32); err != nil {
@@ -294,13 +312,13 @@ func TestAdoptTouchesChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("stamp me")
-	chunkHash, narHash, _ := fakeNar(data)
+	chunkHash, _, _ := fakeNar(data)
 	pushFake(t, ts, "src", h32, data, "")
 	if err := db.TouchChunks("default", []string{chunkHash}, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := missingPaths(t, ts, "dst", "", []api.PathRef{{Hash: h32, NarHash: narHash}}); len(got) != 0 {
+	if got := missingPaths(t, ts, "dst", "", []api.PathRef{fakeRef(h32, data)}); len(got) != 0 {
 		t.Fatalf("missing = %v, want adopted", got)
 	}
 	all, err := db.AllChunks("default")

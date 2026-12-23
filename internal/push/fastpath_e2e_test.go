@@ -72,7 +72,7 @@ func chunkList(t *testing.T, nar []byte) []string {
 func bigNar(t *testing.T, size int) []byte {
 	t.Helper()
 	nar := randBytes(size)
-	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathBig, NarHash: "sha256:y", NarSize: uint64(len(nar))}}),
+	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathBig, NarHash: narHashY, NarSize: uint64(len(nar))}}),
 		map[string][]byte{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-big": nar})
 	return nar
 }
@@ -143,7 +143,7 @@ func TestManifestCacheSkipsSecondDump(t *testing.T) {
 // A small (whole-NAR) path caches a manifest too.
 func TestManifestCacheWholeNar(t *testing.T) {
 	nar := []byte("small nar contents")
-	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathSmall, NarHash: "sha256:x", NarSize: uint64(len(nar))}}),
+	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathSmall, NarHash: narHashX, NarSize: uint64(len(nar))}}),
 		map[string][]byte{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-small": nar})
 	f := newFakeServer(t, baseCfg())
 	if err := newTestClient(f, "", 0).Push(context.Background(), []string{pathSmall}); err != nil {
@@ -528,11 +528,12 @@ func TestPipelinedNegotiationErrorPropagates(t *testing.T) {
 
 // ---- adoption wiring ----
 
-// The client must send each path's NAR hash, which is what lets the server
+// The client must send each path's fingerprint, which is what lets the server
 // adopt a copy instead of making us dump.
-func TestPushSendsNarHashesForAdoption(t *testing.T) {
+func TestPushSendsFingerprintsForAdoption(t *testing.T) {
 	nar := []byte("small nar contents")
-	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathSmall, NarHash: "sha256:thehash", NarSize: uint64(len(nar))}}),
+	refs := []string{pathBig}
+	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathSmall, NarHash: narHashOf(nar), NarSize: uint64(len(nar)), References: refs}}),
 		map[string][]byte{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-small": nar})
 	f := newFakeServer(t, baseCfg())
 	if err := newTestClient(f, "", 0).Push(context.Background(), []string{pathSmall}); err != nil {
@@ -542,8 +543,9 @@ func TestPushSendsNarHashesForAdoption(t *testing.T) {
 		t.Fatalf("path refs = %v, want one", f.pathRefs)
 	}
 	ref := f.pathRefs[0][0]
-	if ref.Hash != narinfo.StoreHash(pathSmall) || ref.NarHash != "sha256:thehash" {
-		t.Fatalf("ref = %+v, want the store hash + NAR hash", ref)
+	want := narinfo.FingerprintDigest(pathSmall, narHashOf(nar), uint64(len(nar)), refs)
+	if ref.Hash != narinfo.StoreHash(pathSmall) || ref.Fingerprint != want {
+		t.Fatalf("ref = %+v, want the store hash and fingerprint %s", ref, want)
 	}
 	// Hashes must still be sent the old way too, so an old server keeps working.
 	if len(f.pathsAsked) != 1 || len(f.pathsAsked[0]) != 1 || f.pathsAsked[0][0] != ref.Hash {
@@ -555,7 +557,7 @@ func TestPushSendsNarHashesForAdoption(t *testing.T) {
 // never dumped.
 func TestPresentPathNeverDumped(t *testing.T) {
 	nar := []byte("small nar contents")
-	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathSmall, NarHash: "sha256:x", NarSize: uint64(len(nar))}}),
+	fakeNix(t, pathInfoJSON(t, []pathInfo{{Path: pathSmall, NarHash: narHashX, NarSize: uint64(len(nar))}}),
 		map[string][]byte{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-small": nar})
 	f := newFakeServer(t, baseCfg())
 	f.srv.Config.Handler = presentPathsHandler(f)

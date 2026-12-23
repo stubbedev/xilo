@@ -4,11 +4,13 @@ package narinfo
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const StoreDir = "/nix/store"
@@ -17,17 +19,37 @@ const StoreDir = "/nix/store"
 // wire format is newline-delimited, so StorePath/References/Deriver must be
 // validated on ingest — an embedded newline or space would otherwise let a
 // push inject extra header lines into every served narinfo.
-var (
-	reStorePath = regexp.MustCompile(`^/nix/store/[0-9a-df-np-sv-z]{32}-[a-zA-Z0-9+._?=-]+$`)
-	reStoreName = regexp.MustCompile(`^[0-9a-df-np-sv-z]{32}-[a-zA-Z0-9+._?=-]+$`)
+const (
+	storeHashLen   = 32
+	storeNameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-._?="
 )
 
 // ValidStorePath reports whether s is a well-formed full Nix store path.
-func ValidStorePath(s string) bool { return reStorePath.MatchString(s) }
+func ValidStorePath(s string) bool {
+	name, ok := strings.CutPrefix(s, StoreDir+"/")
+	return ok && ValidStoreName(name)
+}
 
 // ValidStoreName reports whether s is a well-formed store-path base name
 // (hash-name, no /nix/store prefix), as used for References and Deriver.
-func ValidStoreName(s string) bool { return reStoreName.MatchString(s) }
+func ValidStoreName(s string) bool {
+	hash, name, ok := strings.Cut(s, "-")
+	return ok && ValidStoreHash(hash) && name != "" && onlyBytesOf(name, storeNameChars)
+}
+
+// ValidStoreHash reports whether s is the hash part of a store path.
+func ValidStoreHash(s string) bool {
+	return len(s) == storeHashLen && onlyBytesOf(s, nixBase32)
+}
+
+func onlyBytesOf(s, alphabet string) bool {
+	for i := range len(s) {
+		if strings.IndexByte(alphabet, s[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // NarInfo is one store path's cache metadata. References/Deriver are base names
 // (no /nix/store prefix), matching the on-the-wire narinfo format.
@@ -50,6 +72,11 @@ func Fingerprint(storePath, narHash string, narSize uint64, refs []string) strin
 	return fmt.Sprintf("1;%s;%s;%d;%s", storePath, narHash, narSize, strings.Join(refs, ","))
 }
 
+func FingerprintDigest(storePath, narHash string, narSize uint64, refs []string) string {
+	sum := sha256.Sum256([]byte(Fingerprint(storePath, narHash, narSize, refs)))
+	return hex.EncodeToString(sum[:])
+}
+
 // Sign returns a "<keyName>:<base64 sig>" signature line over fp.
 func Sign(keyName string, priv ed25519.PrivateKey, fp string) string {
 	sig := ed25519.Sign(priv, []byte(fp))
@@ -60,6 +87,15 @@ func Sign(keyName string, priv ed25519.PrivateKey, fp string) string {
 // "<keyName>:<base64 pubkey>".
 func PublicKeyString(keyName string, pub ed25519.PublicKey) string {
 	return keyName + ":" + base64.StdEncoding.EncodeToString(pub)
+}
+
+func ValidPublicKey(s string) bool {
+	if strings.ContainsFunc(s, func(r rune) bool { return r == '#' || unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	name, encoded, ok := strings.Cut(s, ":")
+	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	return ok && name != "" && err == nil && len(key) == ed25519.PublicKeySize
 }
 
 func KeyName(publicKey string) string {

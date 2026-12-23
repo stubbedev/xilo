@@ -81,6 +81,12 @@ func fakeNixInfo(t *testing.T, infos []pathInfo) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// Well-formed hashes that match no fixture, for the paths a fake nix dumps.
+var (
+	narHashX = narHashOf([]byte("x"))
+	narHashY = narHashOf([]byte("y"))
+)
+
 func narHashOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return "sha256:" + narinfo.Base32Encode(sum[:])

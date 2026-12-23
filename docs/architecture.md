@@ -24,8 +24,9 @@ metadata.
 Determining what the server already has is most of a push, so four mechanisms
 cut that down, cheapest first:
 
-- **Path adoption.** The client sends each path's NAR hash with the "what is
-  missing" question. If an identical path already exists in another cache on
+- **Path adoption.** The client sends each path's fingerprint (a digest of its
+  store path, NAR hash, size and references, everything a cache signs) with the
+  "what is missing" question. If the identical path already exists in another cache on
   the same storage backend, the server copies the chunk list over and reports
   the path present: no dump, no chunking, no upload. Only caches the caller may
   already read are eligible (public, pullable by the token, or an admin token),

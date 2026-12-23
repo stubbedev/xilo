@@ -91,18 +91,20 @@ func (s *Server) handleMissingPaths(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, api.MissingResp{Missing: s.adopt(r, c, missing, req.Paths)})
 }
 
-// adopt copies, for each still-missing path the client offered a NarHash for, a
-// bit-identical path another cache on the same storage backend already holds.
+// adopt copies, for each still-missing path the client offered a fingerprint
+// for, the identical path another cache on the same storage backend already holds.
 // The chunks are already stored there (dedup is per-backend), so this turns a
 // full dump + chunk + upload into one row insert. Returns the paths still
 // missing.
 //
-// Two things keep it safe. The NarHash must equal the stored one, and a NAR
-// hash is a content hash: the copy is exactly what the client would have
-// uploaded. And the caller must already be able to read the source cache —
+// Two things keep it safe. The fingerprint must equal the stored row's, and it
+// covers everything this cache is about to sign: store path, NAR hash, size and
+// references. The NAR hash alone would leave the references to whoever pushed
+// the source row, who may be another tenant. The deriver is outside it, so it is
+// not copied. And the caller must already be able to read the source cache —
 // it's public, the token may pull it, or the token is an admin token. Without
 // that check adoption would be a read primitive: knowing a store path and its
-// NarHash would import another tenant's bytes, a far lower bar than put-path's
+// fingerprint would import another tenant's bytes, a far lower bar than put-path's
 // proof of possession (which needs the exact chunk list, derivable only from
 // the real NAR). Tokens are scoped to a single cache, so in practice this
 // fires for public source caches and for admin-token pushes.
@@ -117,13 +119,10 @@ func (s *Server) adopt(r *http.Request, c *store.Cache, missing []string, refs [
 	for _, h := range missing {
 		stillMissing[h] = true
 	}
-	want := make(map[string]string, len(refs)) // store hash -> normalized NAR hash
+	want := make(map[string]string, len(refs)) // store hash -> fingerprint digest
 	for _, ref := range refs {
-		if !stillMissing[ref.Hash] {
-			continue
-		}
-		if nh, err := narinfo.NarHash(ref.NarHash); err == nil {
-			want[ref.Hash] = nh
+		if stillMissing[ref.Hash] && ref.Fingerprint != "" {
+			want[ref.Hash] = ref.Fingerprint
 		}
 	}
 	if len(want) == 0 {
@@ -142,7 +141,8 @@ func (s *Server) adopt(r *http.Request, c *store.Cache, missing []string, refs [
 	isAdmin := tok != "" && s.db.AuthorizeAdmin(tok, now)
 	adopted := 0
 	for _, cd := range cands {
-		if !stillMissing[cd.StoreHash] || want[cd.StoreHash] != cd.Path.NarHash {
+		if !stillMissing[cd.StoreHash] ||
+			want[cd.StoreHash] != narinfo.FingerprintDigest(cd.Path.StorePath, cd.Path.NarHash, cd.Path.NarSize, cd.Path.Refs) {
 			continue
 		}
 		if !cd.Public && !isAdmin && !s.db.Authorize(tok, cd.Account, cd.Cache, "pull", now) {
@@ -157,6 +157,7 @@ func (s *Server) adopt(r *http.Request, c *store.Cache, missing []string, refs [
 		if miss, err := s.db.MissingChunks(r.Context(), c.Storage, cd.Path.Chunks); err != nil || len(miss) > 0 {
 			continue
 		}
+		cd.Path.Deriver = ""
 		if err := s.db.PutPath(c.ID, cd.StoreHash, &cd.Path); err != nil {
 			continue
 		}
@@ -407,7 +408,7 @@ func (s *Server) handlePutPath(w http.ResponseWriter, r *http.Request) {
 		// blobs behind it can still go missing, and the reassembly stream is
 		// what would have noticed. Confirm the bytes are there instead, and
 		// answer the push with what is not rather than a flat rejection.
-		vk := verifyKey(c.Storage, narHash, req.Chunks)
+		vk := verifyKey(c.Storage, narHash, req.NarSize, req.Chunks)
 		if s.vfCache.has(vk) {
 			lost, err := s.lostChunks(r.Context(), c.Storage, req.Chunks)
 			switch {

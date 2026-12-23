@@ -161,16 +161,17 @@ func TestVerifyCacheStillCatchesLostBlobs(t *testing.T) {
 
 func TestVerifyKeyDistinguishesInputs(t *testing.T) {
 	chunks := []string{"aa", "bb"}
-	base := verifyKey("default", "sha256:x", chunks)
-	if base != verifyKey("default", "sha256:x", chunks) {
+	base := verifyKey("default", "sha256:x", 7, chunks)
+	if base != verifyKey("default", "sha256:x", 7, chunks) {
 		t.Fatal("verifyKey is not stable")
 	}
 	for name, k := range map[string]string{
-		"storage":     verifyKey("other", "sha256:x", chunks),
-		"narHash":     verifyKey("default", "sha256:y", chunks),
-		"chunk order": verifyKey("default", "sha256:x", []string{"bb", "aa"}),
-		"chunk set":   verifyKey("default", "sha256:x", []string{"aa", "bb", "cc"}),
-		"empty":       verifyKey("default", "sha256:x", nil),
+		"storage":     verifyKey("other", "sha256:x", 7, chunks),
+		"narHash":     verifyKey("default", "sha256:y", 7, chunks),
+		"narSize":     verifyKey("default", "sha256:x", 8, chunks),
+		"chunk order": verifyKey("default", "sha256:x", 7, []string{"bb", "aa"}),
+		"chunk set":   verifyKey("default", "sha256:x", 7, []string{"aa", "bb", "cc"}),
+		"empty":       verifyKey("default", "sha256:x", 7, nil),
 	} {
 		if k == base {
 			t.Fatalf("verifyKey collides on %s", name)

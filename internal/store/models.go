@@ -66,9 +66,30 @@ type Path struct {
 
 // ---- caches ----
 
+const maxCacheName = 64
+
+// ValidCacheName excludes every separator of the formats a cache name ends up
+// in: a URL segment, a token's comma-joined scope, the signing key name in a
+// narinfo and in the client's nix.conf.
+func ValidCacheName(s string) bool {
+	if s == "" || len(s) > maxCacheName || s[0] == '-' || s[0] == '.' {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		letter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		digit := r >= '0' && r <= '9'
+		return !letter && !digit && r != '-' && r != '_' && r != '.'
+	})
+}
+
+var ErrBadCacheName = errors.New("cache names are 1 to 64 letters, digits, '-', '_' or '.', and do not start with '-' or '.'")
+
 func (db *DB) CreateCache(account, name string, public bool, priority int) (*Cache, error) {
 	if db.keyHost == "" {
 		return nil, errKeyHostUnset
+	}
+	if !ValidCacheName(name) {
+		return nil, ErrBadCacheName
 	}
 	acc, err := db.EnsureAccount(account, "org")
 	if err != nil {
@@ -378,15 +399,16 @@ type AdoptCandidate struct {
 }
 
 // AdoptCandidates finds paths with the given store hashes in *other* caches
-// sharing the storage backend. Callers must still check the NarHash matches
-// and that the requester may pull the source cache — this only finds the rows.
+// sharing the storage backend. A suspended account serves nothing, and being
+// copied from is serving. Callers must still check that the row is the path the
+// requester means and that they may pull the source cache.
 func (db *DB) AdoptCandidates(storage string, excludeCacheID int64, storeHashes []string) ([]AdoptCandidate, error) {
 	var out []AdoptCandidate
 	err := db.eachBatch(storeHashes, func(batch []string) error {
 		q := `SELECT p.store_hash,p.store_path,p.nar_hash,p.nar_size,p.deriver,p.refs,p.chunks,a.slug,c.name,c.public` +
 			cacheFrom + `JOIN paths p ON p.cache_id = c.id
-			 WHERE c.storage=? AND c.id<>? AND p.store_hash IN (` + placeholders(len(batch)) + `)`
-		args := append([]any{storage, excludeCacheID}, toArgs(batch)...)
+			 WHERE c.storage=? AND c.id<>? AND a.status<>? AND p.store_hash IN (` + placeholders(len(batch)) + `)`
+		args := append([]any{storage, excludeCacheID, StatusSuspended}, toArgs(batch)...)
 		rows, err := db.r.Query(q, args...)
 		if err != nil {
 			return err

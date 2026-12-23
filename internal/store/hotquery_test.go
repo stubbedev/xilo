@@ -37,6 +37,7 @@ func hotQueries(t *testing.T, db *DB) []hotQuery {
 		{"path", pathQuery, [][]any{{c.ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, {c.ID, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, {c.ID + 1, "a"}}, false},
 		{"live token", liveTokenQuery, [][]any{{db.HashToken("one")}, {db.HashToken("two")}, {db.HashToken("three")}}, false},
 		{"user accounts", userAccountsQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, true},
+		{"owned accounts", ownedAccountsQuery, [][]any{{int64(1)}, {int64(2)}, {int64(3)}}, true},
 	}
 }
 

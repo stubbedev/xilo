@@ -77,6 +77,17 @@ func put(t testing.TB, ts *httptest.Server, path string, body []byte, token stri
 	return resp
 }
 
+func fakeStorePath(storeHash string) string { return narinfo.StoreDir + "/" + storeHash + "-pkg" }
+
+// fakeRef is what a client holding the path pushFake registers would offer.
+func fakeRef(storeHash string, data []byte) api.PathRef {
+	_, narHash, narSize := fakeNar(data)
+	return api.PathRef{
+		Hash:        storeHash,
+		Fingerprint: narinfo.FingerprintDigest(fakeStorePath(storeHash), narHash, narSize, nil),
+	}
+}
+
 func pushFake(t *testing.T, ts *httptest.Server, cache, storeHash string, data []byte, token string) {
 	t.Helper()
 	chunkHash, narHash, narSize := fakeNar(data)
@@ -85,7 +96,7 @@ func pushFake(t *testing.T, ts *httptest.Server, cache, storeHash string, data [
 		t.Fatalf("put chunk: %d %s", r.StatusCode, b)
 	}
 	pr := api.PathReq{
-		StorePath: "/nix/store/" + storeHash + "-pkg", NarHash: narHash, NarSize: narSize,
+		StorePath: fakeStorePath(storeHash), NarHash: narHash, NarSize: narSize,
 		Chunks: []string{chunkHash},
 	}
 	body, _ := json.Marshal(pr)

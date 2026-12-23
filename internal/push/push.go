@@ -156,9 +156,12 @@ func (c *Client) Push(ctx context.Context, paths []string) error {
 			skipped++
 			continue
 		}
-		h := narinfo.StoreHash(in.Path)
-		byHash[h] = in
-		refs = append(refs, api.PathRef{Hash: h, NarHash: in.NarHash})
+		ref, err := in.pathRef()
+		if err != nil {
+			return err
+		}
+		byHash[ref.Hash] = in
+		refs = append(refs, ref)
 	}
 	missing, err := c.missingPaths(ctx, refs)
 	if err != nil {
@@ -496,6 +499,17 @@ func (c *Client) pushWhole(ctx context.Context, in pathInfo, params chunk.Params
 	}
 	saveManifest(params, narinfo.StoreHash(in.Path), in.NarHash, []string{ch.Hash})
 	return nil
+}
+
+func (in pathInfo) pathRef() (api.PathRef, error) {
+	narHash, err := narinfo.NarHash(in.NarHash)
+	if err != nil {
+		return api.PathRef{}, fmt.Errorf("nar hash of %s: %w", in.Path, err)
+	}
+	return api.PathRef{
+		Hash:        narinfo.StoreHash(in.Path),
+		Fingerprint: narinfo.FingerprintDigest(in.Path, narHash, in.NarSize, in.References),
+	}, nil
 }
 
 func (in pathInfo) pathReq(chunks []string) api.PathReq {

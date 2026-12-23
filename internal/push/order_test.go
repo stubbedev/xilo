@@ -118,7 +118,7 @@ func chain(n int) chainFixture {
 		if i+1 < n {
 			refs = []string{p, fx.paths[i+1]}
 		}
-		fx.infos = append(fx.infos, pathInfo{Path: p, NarHash: fmt.Sprintf("sha256:%d", i), NarSize: uint64(len(nar)), References: refs})
+		fx.infos = append(fx.infos, pathInfo{Path: p, NarHash: narHashOf([]byte(p)), NarSize: uint64(len(nar)), References: refs})
 		fx.nars[narinfo.BaseName(p)] = nar
 	}
 	return fx

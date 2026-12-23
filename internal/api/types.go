@@ -23,20 +23,22 @@ type ConfigResp struct {
 	ChunkFilter bool `json:"chunkFilter,omitempty"`
 }
 
-// PathRef pairs a store hash with the NAR hash of its contents. Sent with
-// get-missing-paths so the server can adopt a bit-identical path another cache
-// on the same storage backend already holds instead of making the client
-// dump, chunk and upload it again.
+// PathRef pairs a store hash with the narinfo.FingerprintDigest of the path the
+// client holds. Sent with get-missing-paths so the server can adopt the
+// identical path another cache on the same storage backend already holds
+// instead of making the client dump, chunk and upload it again. The digest
+// covers the references as well as the contents, because the adopting cache
+// signs both.
 type PathRef struct {
-	Hash    string `json:"hash"`
-	NarHash string `json:"narHash"`
+	Hash        string `json:"hash"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 // MissingReq is the body for get-missing-paths / get-missing-chunks.
 type MissingReq struct {
 	// Store hashes (get-missing-paths) or chunk hashes (get-missing-chunks).
 	Hashes []string `json:"hashes"`
-	// Paths mirrors Hashes for get-missing-paths, adding each path's NAR hash.
+	// Paths mirrors Hashes for get-missing-paths, adding each path's fingerprint.
 	// Optional: an older client sends only Hashes and simply gets no adoption.
 	Paths []PathRef `json:"paths,omitempty"`
 }

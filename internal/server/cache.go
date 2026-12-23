@@ -20,6 +20,23 @@ import (
 	"github.com/stubbedev/xilo/internal/store"
 )
 
+type cachePolicy struct{ public, private string }
+
+var (
+	cacheForever = cachePolicy{public: "public, max-age=31536000, immutable", private: "private, max-age=31536000, immutable"}
+	cacheMiss    = cachePolicy{public: "public, max-age=30", private: "private, max-age=30"}
+)
+
+// set marks a private cache's answer private: "public" on a response to an
+// Authorization header is what lets a shared proxy replay it to anyone.
+func (p cachePolicy) set(w http.ResponseWriter, c *store.Cache) {
+	v := p.private
+	if c.Public {
+		v = p.public
+	}
+	w.Header().Set("Cache-Control", v)
+}
+
 func (s *Server) handleCacheInfo(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.cache(w, r)
 	if !ok {
@@ -51,7 +68,7 @@ func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrNotFound) {
 		s.metrics.narinfoMiss.Add(1)
 		// Short negative cache so a CDN doesn't hammer us for absent paths.
-		w.Header().Set("Cache-Control", "public, max-age=30")
+		cacheMiss.set(w, c)
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -67,7 +84,7 @@ func (s *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 	// can upsert different bytes under the same store hash, and the signature
 	// changes on key rotation — a CDN holding the old narinfo against a new
 	// NAR would hand clients a permanent hash mismatch.
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	cacheForever.set(w, c)
 	w.Header().Set("ETag", ent.etag)
 	io.WriteString(w, ent.body)
 }
@@ -231,7 +248,7 @@ func (s *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	// still compress the HTTP transfer via Content-Encoding, which Nix's curl
 	// transparently decodes — saves bandwidth without touching the NAR hash.
 	w.Header().Set("Content-Type", "application/x-nix-nar")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	cacheForever.set(w, c)
 	w.Header().Set("ETag", contentETag(p.narHash, "")) // NAR bytes ⇔ NarHash
 
 	// Existence probes are not downloads: don't read a single chunk (net/http

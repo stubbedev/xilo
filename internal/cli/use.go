@@ -145,6 +145,9 @@ func fetchCacheConfig(ctx context.Context, url, cache, token string) (*api.Confi
 	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
 		return nil, err
 	}
+	if !narinfo.ValidPublicKey(cfg.PublicKey) {
+		return nil, fmt.Errorf("fetch cache config: %s announced a malformed public key %q", cache, cfg.PublicKey)
+	}
 	return &cfg, nil
 }
 
