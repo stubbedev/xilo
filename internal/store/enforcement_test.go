@@ -150,8 +150,7 @@ func TestNothingAttachesToADeletedAccount(t *testing.T) {
 
 func TestARevivedNameStartsEmpty(t *testing.T) {
 	db := openTest(t)
-	u, err := db.CreateUser("mallory", "", "h", RoleUser)
-	if err != nil {
+	if _, err := db.CreateUser("mallory", "", "h", RoleUser); err != nil {
 		t.Fatal(err)
 	}
 	a, err := db.EnsureAccount("acme", KindOrg)
@@ -163,12 +162,12 @@ func TestARevivedNameStartsEmpty(t *testing.T) {
 	}
 	// What an earlier version could leave behind under a deleted account.
 	for _, q := range []string{
-		`INSERT INTO account_members (account_id, user_id, role) VALUES (?,?,'admin')`,
-		`INSERT INTO account_egress (account_id, month, bytes) VALUES (?,?,5)`,
-		`INSERT INTO tokens (account_id,name,hash,caches,perms,revoked,expires,created) VALUES (?,?,'h','c','push',0,0,1)`,
+		`INSERT INTO account_members (account_id, user_id, role) SELECT ?, id, 'admin' FROM users WHERE username='mallory'`,
+		`INSERT INTO account_egress (account_id, month, bytes) VALUES (?,'2026-01',5)`,
+		`INSERT INTO tokens (account_id,name,hash,caches,perms,revoked,expires,created) VALUES (?,'t','h','c','push',0,0,1)`,
 	} {
-		if err := db.write(func(tx *sql.Tx) error { _, err := tx.Exec(q, a.ID, u.ID); return err }); err != nil {
-			t.Fatal(err)
+		if err := db.write(func(tx *sql.Tx) error { _, err := tx.Exec(q, a.ID); return err }); err != nil {
+			t.Fatalf("%s: %v", q, err)
 		}
 	}
 	owner, err := db.CreateUser("owner", "", "h", RoleUser)

@@ -459,8 +459,8 @@ func TestPlanCRUD(t *testing.T) {
 	// full form: negative limits clamp to 0, storage/retention units parse
 	path, b := postFlash(t, c, ts.URL+views.RoutePlans, url.Values{
 		views.FieldName: {"pro"}, views.FieldMaxCaches: {"5"}, views.FieldMaxMembers: {"-3"},
-		"plan_storage_value": {"2"}, "plan_storage_unit": {"MiB"},
-		"plan_retention_value": {"1"}, "plan_retention_unit": {"d"},
+		views.FieldPlanStorage + views.SuffixValue: {"2"}, views.FieldPlanStorage + views.SuffixUnit: {"MiB"},
+		views.FieldPlanRetention + views.SuffixValue: {"1"}, views.FieldPlanRetention + views.SuffixUnit: {"d"},
 		views.FieldOrgsAllowed: {"on"}, views.FieldPublic: {"on"},
 	})
 	if path != views.RouteSettings || !contains(b, "created") {

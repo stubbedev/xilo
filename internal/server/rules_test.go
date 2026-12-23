@@ -26,12 +26,12 @@ func TestInstanceRules(t *testing.T) {
 	// A sysadmin sets a ceiling of 30 days on token life and 7 days of
 	// retention for new caches.
 	_, b := postFlash(t, c, ts.URL+views.RouteSettingsRules, url.Values{
-		"max_token_ttl_value":     {"30"},
-		"max_token_ttl_unit":      {"d"},
-		"default_retention_value": {"7"},
-		"default_retention_unit":  {"d"},
-		"instance_cap_value":      {"5"},
-		"instance_cap_unit":       {"GiB"},
+		store.SettingMaxTokenTTL + views.SuffixValue:    {"30"},
+		store.SettingMaxTokenTTL + views.SuffixUnit:     {"d"},
+		store.SettingCacheRetention + views.SuffixValue: {"7"},
+		store.SettingCacheRetention + views.SuffixUnit:  {"d"},
+		views.FieldInstanceCap + views.SuffixValue:      {"5"},
+		views.FieldInstanceCap + views.SuffixUnit:       {"GiB"},
 	})
 	if !contains(b, "aved") {
 		t.Fatalf("saving rules: %.120q", b)

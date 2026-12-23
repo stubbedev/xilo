@@ -614,7 +614,7 @@ func TestQuotaRefusalsReachTheAPIAndThePage(t *testing.T) {
 
 func TestOversizedDurationsAreClamped(t *testing.T) {
 	for value, want := range map[string]int64{"293": store.MaxRetention, "1e300": store.MaxRetention, "1": 31536000} {
-		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"x_value": {value}, "x_unit": {"y"}}.Encode()))
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"x" + views.SuffixValue: {value}, "x" + views.SuffixUnit: {"y"}}.Encode()))
 		r.Header.Set(api.HeaderContentType, api.MediaForm)
 		if got, ok := formSeconds(r, "x"); !ok || got != want {
 			t.Errorf("%s years = %d, %t; want %d", value, got, ok, want)

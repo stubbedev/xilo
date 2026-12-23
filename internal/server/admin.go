@@ -1637,13 +1637,13 @@ func (s *Server) handleConfigureCache(w http.ResponseWriter, r *http.Request) {
 	retention := c.Retention
 	if secs, ok := formSeconds(r, views.FieldRetention); ok {
 		retention = secs
-	} else if blank(r, "retention_value") {
+	} else if blank(r, views.FieldRetention+views.SuffixValue) {
 		retention = 0
 	}
 	maxBytes := c.MaxBytes
 	if b, ok := formBytes(r, views.FieldMaxSize); ok {
 		maxBytes = b
-	} else if blank(r, "max_value") {
+	} else if blank(r, views.FieldMaxSize+views.SuffixValue) {
 		maxBytes = 0
 	}
 	if err := s.db.UpdateCache(c.ID, public, priority, retention, maxBytes); err != nil {

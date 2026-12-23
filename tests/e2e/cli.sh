@@ -113,7 +113,7 @@ assert "use adds substituter" "$XILO" use default/e2e
 grep -q "$URL/c/default/e2e" "$XDG_CONFIG_HOME/nix/nix.conf" && pass "nix.conf contains substituter" || fail "nix.conf contains substituter"
 grep -qF "$E2E_KEY:" "$XDG_CONFIG_HOME/nix/nix.conf" && pass "nix.conf contains trusted key" || fail "nix.conf contains trusted key"
 assert "use second cache accumulates" "$XILO" use default/e2e-priv --token "$PRIV_TOK"
-grep -q "machine 127.0.0.1:18080" "$HOME/.netrc" && pass "netrc entry for private cache" || fail "netrc entry for private cache"
+assert "netrc entry authenticates to the private cache" curl -fsS --netrc-file "$HOME/.netrc" -o /dev/null "$URL/c/default/e2e-priv/nix-cache-info"
 assert "use --remove" "$XILO" use default/e2e --remove
 grep -q "$URL/c/default/e2e " "$XDG_CONFIG_HOME/nix/nix.conf" && fail "substituter removed" || pass "substituter removed"
 grep -q "$URL/c/default/e2e-priv" "$XDG_CONFIG_HOME/nix/nix.conf" && pass "sibling substituter kept" || fail "sibling substituter kept"

@@ -211,9 +211,9 @@ func TestAdminCacheCRUD(t *testing.T) {
 
 	// configure: retention 1 day, cap 1 MiB, public again, priority 7
 	resp, _ = c.PostForm(ts.URL+api.Link(views.RouteCacheConfigure, "default", "web"), url.Values{
-		views.FieldPriority: {"7"},
-		"retention_value":   {"1"}, "retention_unit": {"d"},
-		"max_value": {"1"}, "max_unit": {"MiB"},
+		views.FieldPriority:                      {"7"},
+		views.FieldRetention + views.SuffixValue: {"1"}, views.FieldRetention + views.SuffixUnit: {"d"},
+		views.FieldMaxSize + views.SuffixValue: {"1"}, views.FieldMaxSize + views.SuffixUnit: {"MiB"},
 	})
 	resp.Body.Close()
 	cc, _ = db.GetCache(context.Background(), "default", "web")
@@ -223,9 +223,9 @@ func TestAdminCacheCRUD(t *testing.T) {
 	// The settings list posts every field on every change, so a box left empty
 	// is a decision — keep forever, no cap — not a field to leave alone.
 	resp, _ = c.PostForm(ts.URL+api.Link(views.RouteCacheConfigure, "default", "web"), url.Values{
-		views.FieldPriority: {"7"},
-		"retention_value":   {""}, "retention_unit": {"d"},
-		"max_value": {""}, "max_unit": {"MiB"},
+		views.FieldPriority:                      {"7"},
+		views.FieldRetention + views.SuffixValue: {""}, views.FieldRetention + views.SuffixUnit: {"d"},
+		views.FieldMaxSize + views.SuffixValue: {""}, views.FieldMaxSize + views.SuffixUnit: {"MiB"},
 	})
 	resp.Body.Close()
 	cc, _ = db.GetCache(context.Background(), "default", "web")

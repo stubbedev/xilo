@@ -46,7 +46,7 @@ func TestFormSeconds(t *testing.T) {
 		{"Inf", "d", 0, false},
 	}
 	for _, c := range cases {
-		r := httptest.NewRequest(http.MethodGet, "/?"+url.Values{"x_value": {c.value}, "x_unit": {c.unit}}.Encode(), nil)
+		r := httptest.NewRequest(http.MethodGet, "/?"+url.Values{"x" + views.SuffixValue: {c.value}, "x" + views.SuffixUnit: {c.unit}}.Encode(), nil)
 		got, ok := formSeconds(r, "x")
 		if got != c.want || ok != c.ok {
 			t.Errorf("formSeconds(%q,%q) = %d,%v want %d,%v", c.value, c.unit, got, ok, c.want, c.ok)
@@ -72,7 +72,7 @@ func TestFormBytes(t *testing.T) {
 		{"+Inf", "GiB", 0, false},
 	}
 	for _, c := range cases {
-		r := httptest.NewRequest(http.MethodGet, "/?"+url.Values{"x_value": {c.value}, "x_unit": {c.unit}}.Encode(), nil)
+		r := httptest.NewRequest(http.MethodGet, "/?"+url.Values{"x" + views.SuffixValue: {c.value}, "x" + views.SuffixUnit: {c.unit}}.Encode(), nil)
 		got, ok := formBytes(r, "x")
 		if got != c.want || ok != c.ok {
 			t.Errorf("formBytes(%q,%q) = %d,%v want %d,%v", c.value, c.unit, got, ok, c.want, c.ok)
