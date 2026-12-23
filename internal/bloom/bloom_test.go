@@ -88,7 +88,7 @@ func TestSizing(t *testing.T) {
 	if f.k < 1 || f.k > maxProbes {
 		t.Fatalf("k = %d, want 1..%d", f.k, maxProbes)
 	}
-	if want := headerSize + len(f.bits)*8; f.Len() != want {
+	if want := headerSize + int(f.m/8); f.Len() != want {
 		t.Fatalf("Len = %d, want %d", f.Len(), want)
 	}
 	if got := len(f.Marshal()); got != f.Len() {
@@ -185,5 +185,16 @@ func TestProbesMatchHashFnv(t *testing.T) {
 		if h2 != b.Sum64()|1 {
 			t.Fatalf("fnv1(%q) = %d, hash/fnv says %d", s, h2, b.Sum64()|1)
 		}
+	}
+}
+
+func TestWireFormatIsPinned(t *testing.T) {
+	const want = "e6ce6cf1ae5b42f46f8caf392f0264ee8721b4efe971ad1ec048d51f472fb935"
+	f := New(3)
+	for _, s := range []string{"a", "b", "c"} {
+		f.Add(fmt.Sprintf("%x", sha256.Sum256([]byte(s))))
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(f.Marshal())); got != want {
+		t.Fatalf("the filter deployed clients read changed: %s, want %s", got, want)
 	}
 }
