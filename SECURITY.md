@@ -16,5 +16,7 @@ security problems before a fix ships.
   actually hold.
 - `security.allow_open_bootstrap` (default false) permits anonymous pushes
   only until the first token exists — never enable it on a public instance.
-- Admin login is rate-limited per IP (bcrypt cost would otherwise be a CPU
-  DoS vector) and supports TOTP 2FA + passkeys.
+- Admin login is rate-limited per IP, per /64 on IPv6 (bcrypt cost would
+  otherwise be a CPU DoS vector) and supports TOTP 2FA + passkeys. Every change
+  to how an account signs in asks for its current password, so a stolen session
+  cannot turn itself into a permanent login.

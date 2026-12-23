@@ -8,7 +8,7 @@ var zh = map[string]string{
 	// flashes
 	"flash.gcdone":          "已删除 %d 个分块，释放 %s。",
 	"flash.rotated":         "签名密钥已轮换。请在各处更新 trusted-public-keys：",
-	"flash.badname":         "名称不能包含“/”。",
+	"flash.badname":         "只能使用字母、数字、“-”、“_”和“.”，最多 64 个字符。",
 	"flash.notadmin":        "你不是该账户的管理员。",
 	"flash.cachecreated":    "缓存 %s 已创建。",
 	"flash.cachedeleted":    "缓存 %s 已删除。",
@@ -26,6 +26,7 @@ var zh = map[string]string{
 	"flash.pwchanged":       "密码已更改。",
 	"flash.pwreset":         "已重置 %s 的密码。",
 	"flash.totpon":          "两步验证已启用。",
+	"flash.totpalready":     "两步验证已启用。请先将其停用。",
 	"flash.totpoff":         "两步验证已停用。",
 	"flash.pkremoved":       "通行密钥已移除。",
 	"flash.nouser":          "找不到该用户。",
@@ -37,6 +38,7 @@ var zh = map[string]string{
 	"flash.userapproved":    "%s 已通过审核。",
 	"flash.userdeleted":     "用户 %s 已删除。",
 	"flash.delowner":        "无法删除超级管理员。",
+	"flash.resetowner":      "超级管理员请在自己的账户页面修改密码。",
 	"flash.ownsorgs":        "该用户拥有组织，请先删除这些组织。",
 	"flash.delself":         "你不能删除自己的账户。",
 	"flash.badorgname":      "组织名称无效。",
@@ -363,6 +365,8 @@ var zh = map[string]string{
 	// passkeys
 	"set.passkeys":   "通行密钥",
 	"pk.removetitle": "移除通行密钥？",
+	"pk.addtitle":    "添加通行密钥",
+	"pk.addhint":     "无需密码或验证码即可登录。",
 	"pk.removemsg":   "“%s”将无法再用于登录。",
 
 	// confirmations
@@ -461,6 +465,7 @@ var zh = map[string]string{
 	"action.new":          "新建",
 	"action.create":       "创建",
 	"action.add":          "添加",
+	"action.continue":     "继续",
 	"action.reset":        "重置",
 	"empty.none":          "暂无。",
 	"empty.nomatch":       "无匹配结果。",

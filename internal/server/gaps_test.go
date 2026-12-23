@@ -276,7 +276,7 @@ func TestWebAuthnBadRelyingParty(t *testing.T) {
 		"/admin/login/passkey/begin", "/admin/login/passkey/finish",
 		"/admin/passkeys/register/begin", "/admin/passkeys/register/finish",
 	} {
-		resp, _ := c.Post(ts.URL+p, "application/json", strings.NewReader("{}"))
+		resp, _ := c.PostForm(ts.URL+p, url.Values{"current": {adminPass}})
 		if resp.StatusCode != http.StatusInternalServerError {
 			t.Errorf("bad RP %s → %d want 500", p, resp.StatusCode)
 		}

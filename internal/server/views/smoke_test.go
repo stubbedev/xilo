@@ -79,6 +79,7 @@ func TestSmokeAllComponents(t *testing.T) {
 		{"PwHint-weak", views.PwHint("weak"), "Weak"},
 		{"PwHint-strong", views.PwHint("strong"), "Strong"},
 		{"PwHint-mismatch", views.PwHint("mismatch"), "match"},
+		{"TOTPConfirmBody", views.TOTPConfirmBody("nope"), "nope"},
 		{"TOTPEnrollBody", views.TOTPEnrollBody("data:image/png;base64,x", "SECRET", "bad code"), "SECRET"},
 		{"SectionHeader", views.SectionHeader("Head"), "Head"},
 		{"SearchInput", views.SearchInput("/admin", "q", "val", "find...", "#t"), "find..."},
@@ -124,7 +125,7 @@ func TestEventHandlersReachThePage(t *testing.T) {
 	}{
 		{"theme toggle", views.Layout("t", "", signedIn, views.Flash{}), `onclick="xiloTheme()"`},
 		{"passkey sign-in", views.Login(views.LoginData{HasPasskeys: true}), `onclick="xiloPasskeyLogin()"`},
-		{"add passkey", views.Account(views.AccountData{Nav: signedIn, User: &store.User{Name: "admin"}}), `onclick="xiloPasskeyRegister()"`},
+		{"add passkey", views.Account(views.AccountData{Nav: signedIn, User: &store.User{Name: "admin"}}), `onsubmit="event.preventDefault(); xiloPasskeyRegister(this)"`},
 	}
 	for _, tc := range cases {
 		if out := render(t, tc.name, tc.c); !strings.Contains(out, tc.handler) {

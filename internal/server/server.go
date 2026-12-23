@@ -29,18 +29,20 @@ import (
 )
 
 type Server struct {
-	cfg      *config.Config
-	db       *store.DB
-	sts      map[string]storage.Storage // named blob backends
-	enc      *zstd.Encoder              // EncodeAll — safe for concurrent use
-	dec      *zstd.Decoder              // DecodeAll — safe for concurrent use
-	sess     *sessions
-	ceremony ceremonies // in-flight WebAuthn challenges
+	cfg           *config.Config
+	db            *store.DB
+	sts           map[string]storage.Storage // named blob backends
+	enc           *zstd.Encoder              // EncodeAll — safe for concurrent use
+	dec           *zstd.Decoder              // DecodeAll — safe for concurrent use
+	sess          *sessions
+	passkeyRegs   ceremonies
+	passkeyLogins ceremonies
 	// webAuthn builds the relying party on first use (memoized).
 	webAuthn    func() (*webauthn.WebAuthn, error)
-	uploadSem   chan struct{} // bounds concurrent server-side chunk encode+store
-	sharedAhead chan struct{} // prefetch slots remote streams borrow (see window)
-	logins      *loginLimiter // throttles bcrypt attempts per IP
+	uploadSem   chan struct{}   // bounds concurrent server-side chunk encode+store
+	sharedAhead chan struct{}   // prefetch slots remote streams borrow (see window)
+	logins      *attemptLimiter // throttles bcrypt attempts per IP
+	stepUps     *attemptLimiter
 	niCache     *narinfoCache // rendered+signed narinfo bodies
 	cacheRows   *versioned[cacheRef, *store.Cache]
 	narinfos    *versioned[pathRef, narinfoEnt]
@@ -103,7 +105,8 @@ func New(cfg *config.Config, db *store.DB, sts map[string]storage.Storage) (*Ser
 		started:     time.Now(),
 		uploadSem:   make(chan struct{}, max(4, 2*runtime.NumCPU())),
 		sharedAhead: make(chan struct{}, sharedAhead),
-		logins:      newLoginLimiter(),
+		logins:      newAttemptLimiter(),
+		stepUps:     newAttemptLimiter(),
 		niCache:     newNarinfoCache(16384), // ~64B/key + body ~600B ⇒ ~10MB cap
 		cacheRows:   newVersioned[cacheRef, *store.Cache](1024),
 		narinfos:    newVersioned[pathRef, narinfoEnt](16384),
@@ -132,14 +135,26 @@ func zstdLevel(name string) zstd.EncoderLevel {
 	}
 }
 
+// router is the half of http.ServeMux that registers routes, so a test can
+// enumerate every one of them.
+type router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
+	s.registerStatic(mux)
+	return guardForms(mux)
+}
+
+func (s *Server) registerRoutes(mux router) {
 	// The binary-cache protocol lives on its own mux: its /{ns}/{cache}/…
 	// wildcards would otherwise conflict with /admin/cache/{ns}/{name}. The
 	// root mux's literal prefixes (admin, api, static, …) win; everything
 	// else falls through to the cache mux.
 	// Caches mount under /c/{account}/{cache}/… so account slugs never fight
 	// top-level routes for names.
-	mux := http.NewServeMux()
 	mux.HandleFunc("GET /c/{account}/{cache}/nix-cache-info", s.handleCacheInfo)
 	mux.HandleFunc("GET /c/{account}/{cache}/nar/{id}", s.handleNar)
 	mux.HandleFunc("GET /c/{account}/{cache}/{file}", s.handleNarinfo) // *.narinfo
@@ -158,7 +173,6 @@ func (s *Server) Handler() http.Handler {
 		s.registerTenancy(mux)
 	}
 	s.registerPasskeyRoutes(mux)
-	s.registerStatic(mux)
 	if os.Getenv("XILO_DEV") != "" {
 		// `just dev`: the page holds this stream open; when air restarts the
 		// binary the stream drops, and the reconnect is the reload signal.
@@ -168,7 +182,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("GET /", s.handleIndex)
-	return mux
 }
 
 func (s *Server) Run() error {
@@ -221,8 +234,11 @@ const cloudflareProxyIdle = 900 * time.Second
 // proxy that sends a request down a connection we just closed gets a reset
 // instead of a response, which Cloudflare reports as a 520 and the push client
 // as a failed chunk upload.
+const maxHeaderBytes = 64 << 10
+
 func (s *Server) httpServer() *http.Server {
 	return &http.Server{
+		MaxHeaderBytes:    maxHeaderBytes,
 		Addr:              s.cfg.Listen,
 		Handler:           s.middleware(s.Handler()),
 		ReadHeaderTimeout: 15 * time.Second,
@@ -418,6 +434,11 @@ func (s *Server) middleware(h http.Handler) http.Handler {
 			hdr.Set("Vary", "Cookie")
 		}
 		lw := &logWriter{ResponseWriter: w, status: http.StatusOK}
+		// Resolved up front: a logout has no session left to name by the end.
+		var who actor
+		if auditable(r) {
+			who = s.actor(r)
+		}
 		defer func() {
 			rec := recover()
 			if err, _ := rec.(error); rec != nil && !errors.Is(err, http.ErrAbortHandler) {
@@ -439,8 +460,8 @@ func (s *Server) middleware(h http.Handler) http.Handler {
 			}
 			reqLog.request(r.Method, r.URL.Path, lw.status, elapsed, rec != nil, s.cfg.Logging == "quiet")
 			// Activities: successful admin/API mutations only.
-			if lw.status < 400 && !midResponse && auditable(r) {
-				s.recordAudit(r, lw.status, elapsed)
+			if lw.status < 400 && !midResponse && auditable(r) && (who.name != "" || !needsSession(r.URL.Path)) {
+				s.recordAudit(r, who, lw.status, elapsed)
 			}
 			if midResponse {
 				panic(http.ErrAbortHandler)
@@ -464,25 +485,46 @@ func auditable(r *http.Request) bool {
 	if strings.HasSuffix(p, "/check") || strings.HasSuffix(p, "/begin") {
 		return false
 	}
-	return strings.HasPrefix(p, "/admin/") || strings.HasPrefix(p, "/api/v1/") || p == "/register"
+	return isUIPath(p) || strings.HasPrefix(p, "/api/v1/")
 }
 
-// recordAudit writes one activity row, resolving the acting user from the
-// session cookie (absent for token/CLI-driven API calls). Best-effort: a miss
-// is logged, never surfaced to the request.
-func (s *Server) recordAudit(r *http.Request, status int, elapsed time.Duration) {
-	var uid int64
-	var actor string
+// needsSession reports whether a mutation is one only a signed-in user can
+// make. Turning a visitor away is a redirect, which reads as success, so
+// without this anyone could write activity rows. The rest are throttled sign-in
+// steps, and API calls that a missing token fails outright.
+func needsSession(path string) bool {
+	return strings.HasPrefix(path, "/admin/") && path != "/admin/login" && !strings.HasPrefix(path, "/admin/login/")
+}
+
+// actor is who a request acts as. A token-driven API call has the token's name
+// and no user id, which is how the activities page tells tokens from people.
+type actor struct {
+	userID int64
+	name   string
+}
+
+func (s *Server) actor(r *http.Request) actor {
 	if u := s.currentUser(r); u != nil {
-		uid, actor = u.ID, u.Name
-	} else if t, ok := s.db.TokenBySecret(extractToken(r), time.Now().Unix()); ok {
-		// Token-driven API call: the token's name is the actor (UserID stays 0,
-		// which is how the activities page tells tokens from people).
-		actor = t.Name
+		return actor{userID: u.ID, name: u.Name}
 	}
+	if t, ok := s.db.TokenBySecret(extractToken(r), time.Now().Unix()); ok {
+		return actor{name: t.Name}
+	}
+	return actor{}
+}
+
+const maxAuditText = 512
+
+func auditText(s string) string {
+	return strings.ToValidUTF8(s[:min(len(s), maxAuditText)], "")
+}
+
+// recordAudit writes one activity row. Best-effort: a miss is logged, never
+// surfaced to the request.
+func (s *Server) recordAudit(r *http.Request, who actor, status int, elapsed time.Duration) {
 	if err := s.db.Audit(store.AuditEntry{
-		UserID: uid, Actor: actor, Method: r.Method, Path: r.URL.Path, Status: status,
-		IP: s.clientIP(r), UserAgent: r.UserAgent(), DurationMs: elapsed.Milliseconds(),
+		UserID: who.userID, Actor: who.name, Method: r.Method, Path: auditText(r.URL.Path), Status: status,
+		IP: auditText(s.clientIP(r)), UserAgent: auditText(r.UserAgent()), DurationMs: elapsed.Milliseconds(),
 	}); err != nil {
 		log.Printf("audit: %v", err)
 	}

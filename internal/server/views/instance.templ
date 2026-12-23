@@ -252,7 +252,9 @@ templ usersCard(actingName string, multiTenant bool, users []store.User) {
 											@RowAction("user-check", T(ctx, "users.approve"), true)
 										</form>
 									}
-									@resetUserDialog(u)
+									if !u.Superadmin() {
+										@resetUserDialog(u)
+									}
 									if u.Name != actingName && !u.Superadmin() {
 										@ConfirmForm(Confirm{
 											ID:             "del-user-" + strconv.FormatInt(u.ID, 10),

@@ -8,7 +8,7 @@ var ja = map[string]string{
 	// flashes
 	"flash.gcdone":          "%d 個のチャンクを削除し、%s を解放しました。",
 	"flash.rotated":         "署名鍵をローテーションしました。すべての環境で trusted-public-keys を更新してください:",
-	"flash.badname":         "名前に「/」は使えません。",
+	"flash.badname":         "使えるのは英数字と「-」「_」「.」のみ、64文字までです。",
 	"flash.notadmin":        "このアカウントの管理者ではありません。",
 	"flash.cachecreated":    "キャッシュ %s を作成しました。",
 	"flash.cachedeleted":    "キャッシュ %s を削除しました。",
@@ -26,6 +26,7 @@ var ja = map[string]string{
 	"flash.pwchanged":       "パスワードを変更しました。",
 	"flash.pwreset":         "%s のパスワードをリセットしました。",
 	"flash.totpon":          "二要素認証を有効にしました。",
+	"flash.totpalready":     "二要素認証はすでに有効です。先に無効にしてください。",
 	"flash.totpoff":         "二要素認証を無効にしました。",
 	"flash.pkremoved":       "パスキーを削除しました。",
 	"flash.nouser":          "該当するユーザーがいません。",
@@ -37,6 +38,7 @@ var ja = map[string]string{
 	"flash.userapproved":    "%s を承認しました。",
 	"flash.userdeleted":     "ユーザー %s を削除しました。",
 	"flash.delowner":        "スーパー管理者は削除できません。",
+	"flash.resetowner":      "スーパー管理者のパスワードは本人のアカウントページで変更します。",
 	"flash.ownsorgs":        "組織を所有しています。先にそちらを削除してください。",
 	"flash.delself":         "自分のアカウントは削除できません。",
 	"flash.badorgname":      "組織名が不正です。",
@@ -363,6 +365,8 @@ var ja = map[string]string{
 	// passkeys
 	"set.passkeys":   "パスキー",
 	"pk.removetitle": "パスキーを削除しますか？",
+	"pk.addtitle":    "パスキーを追加",
+	"pk.addhint":     "パスワードもコードも使わずにサインインできます。",
 	"pk.removemsg":   "「%s」ではサインインできなくなります。",
 
 	// confirmations
@@ -461,6 +465,7 @@ var ja = map[string]string{
 	"action.new":          "新規",
 	"action.create":       "作成",
 	"action.add":          "追加",
+	"action.continue":     "続ける",
 	"action.reset":        "リセット",
 	"empty.none":          "まだありません。",
 	"empty.nomatch":       "該当なし。",

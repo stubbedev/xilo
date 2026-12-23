@@ -25,7 +25,14 @@ func newTOTPSecret() ([]byte, error) {
 
 // totpCode computes the RFC 6238 6-digit code for a 30s step (stdlib only).
 func totpCode(secret []byte, t time.Time) string {
-	counter := uint64(t.Unix()) / 30
+	return totpAtStep(secret, totpStep(t))
+}
+
+const totpPeriod = 30 * time.Second
+
+func totpStep(t time.Time) uint64 { return uint64(t.Unix()) / uint64(totpPeriod/time.Second) }
+
+func totpAtStep(secret []byte, counter uint64) string {
 	var buf [8]byte
 	binary.BigEndian.PutUint64(buf[:], counter)
 	mac := hmac.New(sha1.New, secret)
@@ -36,18 +43,20 @@ func totpCode(secret []byte, t time.Time) string {
 	return fmt.Sprintf("%06d", code)
 }
 
-// totpVerify accepts a code within ±1 step (clock skew).
-func totpVerify(secret []byte, code string, t time.Time) bool {
+// totpVerify accepts a code within ±1 step (clock skew) and returns the step it
+// belongs to.
+func totpVerify(secret []byte, code string, t time.Time) (step uint64, ok bool) {
 	code = strings.TrimSpace(code)
 	if len(code) != 6 {
-		return false
+		return 0, false
 	}
-	for _, skew := range []int{-1, 0, 1} {
-		if hmac.Equal([]byte(totpCode(secret, t.Add(time.Duration(skew)*30*time.Second))), []byte(code)) {
-			return true
+	now := totpStep(t)
+	for _, step := range []uint64{now - 1, now, now + 1} {
+		if hmac.Equal([]byte(totpAtStep(secret, step)), []byte(code)) {
+			return step, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // totpURI is the otpauth:// URI for authenticator enrollment.

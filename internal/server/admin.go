@@ -42,6 +42,7 @@ type sessions struct {
 	mu      sync.Mutex
 	db      *store.DB
 	pending map[string]pendingLogin // password accepted, awaiting 2FA code
+	spent   map[int64]uint64        // newest TOTP step each user signed in with
 }
 
 // pendingLogin remembers who passed the password step while their 2FA code is
@@ -52,7 +53,7 @@ type pendingLogin struct {
 }
 
 func newSessions(db *store.DB) *sessions {
-	return &sessions{db: db, pending: map[string]pendingLogin{}}
+	return &sessions{db: db, pending: map[string]pendingLogin{}, spent: map[int64]uint64{}}
 }
 
 // hashSession derives the storage key for a session id.
@@ -94,6 +95,18 @@ func (s *sessions) consumePending(id string) {
 	s.mu.Lock()
 	delete(s.pending, id)
 	s.mu.Unlock()
+}
+
+// spendTOTP reports whether a code's step is newer than any the user has signed
+// in with, and records it: RFC 6238 section 5.2 makes a code single-use.
+func (s *sessions) spendTOTP(userID int64, step uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if step <= s.spent[userID] {
+		return false
+	}
+	s.spent[userID] = step
+	return true
 }
 
 func (s *sessions) create(userID int64) (string, error) {
@@ -168,6 +181,12 @@ func (s *Server) defaultContext(u *store.User) string {
 	accs, err := s.db.UserAccounts(u.ID)
 	if err != nil || len(accs) == 0 {
 		return ""
+	}
+	// Anyone may add anyone to their own account, so an account someone else
+	// owns is only a starting point for a user who owns none: otherwise a
+	// stranger's invitation decides where their next cache goes.
+	if owned, err := s.db.OwnedAccounts(u.ID); err == nil && len(owned) > 0 {
+		accs = owned
 	}
 	personal := ""
 	for _, a := range accs {
@@ -295,8 +314,7 @@ func refererPath(r *http.Request) string {
 	return ref.Path
 }
 
-// requireUser gates per-account endpoints: any signed-in user, plus a
-// same-origin check on POSTs (CSRF defense-in-depth beyond SameSite=Lax).
+// requireUser gates per-account endpoints: any signed-in user.
 func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) *store.User {
 	u := s.currentUser(r)
 	if u == nil {
@@ -308,10 +326,6 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) *store.User
 			return nil
 		}
 		http.Redirect(w, r, "/admin", http.StatusSeeOther)
-		return nil
-	}
-	if r.Method == http.MethodPost && !s.sameOrigin(r) {
-		uiFail(w, r, http.StatusForbidden, views.T(r.Context(), "err.crossorigin"), nil)
 		return nil
 	}
 	return u
@@ -331,20 +345,33 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// sameOrigin checks the Origin (or Referer) host matches the request host.
-func (s *Server) sameOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = r.Header.Get("Referer")
-	}
-	if origin == "" {
-		return true // non-browser client (curl) with a valid session cookie
-	}
-	u, err := url.Parse(origin)
-	return err == nil && u.Host == r.Host
+const maxFormBody = 1 << 20
+
+// guardForms bounds what a browser may post, and refuses a post from another
+// site, before any handler runs. SameSite=Lax only withholds cookies, so it does
+// nothing for the routes that hand one out: a foreign page could sign its
+// visitor in as someone else.
+func guardForms(h http.Handler) http.Handler {
+	crossOrigin := http.NewCrossOriginProtection()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isUIPath(r.URL.Path) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if err := crossOrigin.Check(r); err != nil {
+			uiFail(w, r, http.StatusForbidden, views.T(r.Context(), "err.crossorigin"), nil)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxFormBody)
+		h.ServeHTTP(w, r)
+	})
 }
 
-func (s *Server) registerAdmin(mux *http.ServeMux) {
+func isUIPath(path string) bool {
+	return strings.HasPrefix(path, "/admin") || path == "/register"
+}
+
+func (s *Server) registerAdmin(mux router) {
 	mux.HandleFunc("GET /admin", s.handleAdmin)
 	mux.HandleFunc("POST /admin/login", s.handleLogin)
 	mux.HandleFunc("POST /admin/login/code", s.handleLoginCode)
@@ -608,8 +635,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, flash v
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.logins.allow(s.clientIP(r)) {
-		s.metrics.authFailures.Add(1)
+	if !s.allowLogin(r) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		s.renderLogin(w, r, false, views.Flash{Msg: views.T(r.Context(), "err.throttled")})
 		return
@@ -655,8 +681,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // handleLoginCode is step two: a valid pre-auth ticket plus a TOTP code.
 func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	// Same bucket as passwords: a 6-digit TOTP is brute-forceable without it.
-	if !s.logins.allow(s.clientIP(r)) {
-		s.metrics.authFailures.Add(1)
+	if !s.allowLogin(r) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		views.LoginCode(r.FormValue("pending"), views.Flash{Msg: views.T(r.Context(), "err.throttled")}).Render(r.Context(), w)
 		return
@@ -674,7 +699,7 @@ func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 		s.grantSession(w, r, uid)
 		return
 	}
-	if !totpVerify(secret, r.FormValue("code"), time.Now()) {
+	if step, ok := totpVerify(secret, r.FormValue("code"), time.Now()); !ok || !s.sess.spendTOTP(uid, step) {
 		// Burn the ticket on any wrong code so one pre-auth ticket can't be
 		// retried against the ±1-step window for its whole 3-min lifetime;
 		// the user re-does the password step, which the limiter throttles.
@@ -901,13 +926,41 @@ func (s *Server) renderOrg(w http.ResponseWriter, r *http.Request, u *store.User
 	views.Org(d).Render(r.Context(), w)
 }
 
+var (
+	errWrongPassword = errors.New("current password is incorrect")
+	errThrottled     = errors.New("too many password attempts")
+)
+
+// confirmPassword is the step-up every credential change goes through: a
+// borrowed or hijacked session alone must not be able to add, replace or drop
+// a way to sign in. Attempts are throttled per account, or a stolen session
+// would be an unmetered password oracle.
+func (s *Server) confirmPassword(r *http.Request, u *store.User) error {
+	if !s.stepUps.allow(strconv.FormatInt(u.ID, 10)) {
+		s.metrics.authFailures.Add(1)
+		return errThrottled
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PassHash), []byte(r.FormValue("current"))) != nil {
+		s.metrics.authFailures.Add(1)
+		return errWrongPassword
+	}
+	return nil
+}
+
+func stepUpMsg(ctx context.Context, err error) string {
+	if errors.Is(err, errThrottled) {
+		return views.T(ctx, "err.throttled")
+	}
+	return views.T(ctx, "flash.pwwrong")
+}
+
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := s.requireUser(w, r)
 	if u == nil {
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PassHash), []byte(r.FormValue("current"))) != nil {
-		s.accountFlash(w, r, views.T(r.Context(), "flash.pwwrong"))
+	if err := s.confirmPassword(r, u); err != nil {
+		s.accountFlash(w, r, stepUpMsg(r.Context(), err))
 		return
 	}
 	next := r.FormValue("new")
@@ -984,8 +1037,7 @@ func pwState(pw, confirm string) string {
 	return "weak"
 }
 
-// handlePasswordCheck renders the live hint for the settings form. Read-only:
-// it never mutates, so a session (no same-origin dance) is enough.
+// handlePasswordCheck renders the live hint for the settings form.
 func (s *Server) handlePasswordCheck(w http.ResponseWriter, r *http.Request) {
 	if !s.loggedIn(r) {
 		uiFail(w, r, http.StatusUnauthorized, views.T(r.Context(), "err.unauthorized"), nil)
@@ -1001,13 +1053,17 @@ func (s *Server) handleTOTPEnroll(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		return
 	}
+	if err := s.confirmPassword(r, u); err != nil {
+		views.TOTPConfirmBody(stepUpMsg(r.Context(), err)).Render(r.Context(), w)
+		return
+	}
 	secret, err := newTOTPSecret()
 	if err != nil {
 		uiError(w, r, err)
 		return
 	}
 	if err := s.db.SetUserTOTPSecret(u.ID, secret); err != nil {
-		uiError(w, r, err)
+		s.flashStore(w, r, "/admin/account", err)
 		return
 	}
 	s.renderTOTPEnroll(w, r, u, secret, "")
@@ -1027,12 +1083,18 @@ func (s *Server) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		return
 	}
-	secret, _, err := s.db.UserTOTP(u.ID)
+	secret, on, err := s.db.UserTOTP(u.ID)
 	if err != nil {
 		uiError(w, r, err)
 		return
 	}
-	if len(secret) == 0 || !totpVerify(secret, r.FormValue("code"), time.Now()) {
+	if on {
+		// A wrong code below re-renders the secret, which once it is live is
+		// the second factor itself.
+		s.flashStore(w, r, "/admin/account", store.ErrTOTPEnabled)
+		return
+	}
+	if _, ok := totpVerify(secret, r.FormValue("code"), time.Now()); !ok || len(secret) == 0 {
 		s.renderTOTPEnroll(w, r, u, secret, views.T(r.Context(), "flash.badcode"))
 		return
 	}
@@ -1049,11 +1111,8 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		return
 	}
-	// Step-up: dropping the second factor is a security downgrade, so require
-	// the current password (as changing it does). A borrowed/hijacked session
-	// alone must not be able to strip 2FA.
-	if bcrypt.CompareHashAndPassword([]byte(u.PassHash), []byte(r.FormValue("current"))) != nil {
-		s.accountFlash(w, r, views.T(r.Context(), "flash.pwwrong"))
+	if err := s.confirmPassword(r, u); err != nil {
+		s.accountFlash(w, r, stepUpMsg(r.Context(), err))
 		return
 	}
 	if err := s.db.SetUserTOTPEnabled(u.ID, false); err != nil {
@@ -1301,7 +1360,7 @@ func (s *Server) handleCreateCache(w http.ResponseWriter, r *http.Request) {
 		s.flashRedirect(w, r, "/admin", views.T(r.Context(), "flash.pickaccount"))
 		return
 	}
-	if strings.Contains(name, "/") || strings.Contains(ns, "/") {
+	if strings.Contains(ns, "/") {
 		s.flashRedirect(w, r, "/admin", views.T(r.Context(), "flash.badname"))
 		return
 	}
@@ -1722,14 +1781,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	if len(perms) == 0 {
 		perms = []string{"pull"}
 	}
-	var expires int64
-	if r.FormValue("permanent") == "" {
-		if secs, _ := strconv.ParseInt(r.FormValue("ttl"), 10, 64); secs > 0 {
-			expires = time.Now().Unix() + secs
-		}
-	}
-	expires = s.capTokenExpiry(expires)
-	secret, t, err := s.db.CreateToken(nsID, name, caches, perms, expires)
+	secret, t, err := s.db.CreateToken(nsID, name, caches, perms, s.formTokenExpiry(r, neverExpires))
 	if err != nil {
 		uiFail(w, r, http.StatusBadRequest, views.T(r.Context(), "err.tokenfailed"), err)
 		return
@@ -1765,13 +1817,7 @@ func (s *Server) handleCacheToken(w http.ResponseWriter, r *http.Request) {
 	if len(perms) == 0 {
 		perms = []string{"pull"}
 	}
-	var expires int64
-	if r.FormValue("permanent") == "" {
-		if secs, _ := strconv.ParseInt(r.FormValue("ttl"), 10, 64); secs > 0 {
-			expires = time.Now().Unix() + secs
-		}
-	}
-	secret, t, err := s.db.CreateToken(c.AccountID, name, []string{c.Name}, perms, expires)
+	secret, t, err := s.db.CreateToken(c.AccountID, name, []string{c.Name}, perms, s.formTokenExpiry(r, neverExpires))
 	if err != nil {
 		s.flashErr(w, r, "/admin/cache/"+c.Ref(), views.T(r.Context(), "err.tokenfailed"), err)
 		return
@@ -1845,14 +1891,7 @@ func (s *Server) handleEditToken(w http.ResponseWriter, r *http.Request) {
 			perms = append(perms, p)
 		}
 	}
-	expires := t.Expires
-	if r.FormValue("permanent") != "" {
-		expires = 0
-	} else if secs, _ := strconv.ParseInt(r.FormValue("ttl"), 10, 64); secs > 0 {
-		expires = time.Now().Unix() + secs
-	}
-	expires = s.capTokenExpiry(expires)
-	if err := s.db.UpdateToken(t.ID, name, caches, perms, expires); err != nil {
+	if err := s.db.UpdateToken(t.ID, name, caches, perms, s.formTokenExpiry(r, t.Expires)); err != nil {
 		uiError(w, r, err)
 		return
 	}
@@ -1927,6 +1966,8 @@ var storeMsg = []struct {
 	{store.ErrOwnerLocked, "flash.ownerlocked"},
 	{store.ErrPlanInUse, "flash.planinuse"},
 	{store.ErrNameTaken, "flash.nametaken"},
+	{store.ErrBadCacheName, "flash.badname"},
+	{store.ErrTOTPEnabled, "flash.totpalready"},
 	{store.ErrSlugReserved, "flash.slugreserved"},
 	{store.ErrNotFound, "flash.nouser"},
 }
@@ -2082,6 +2123,10 @@ func (s *Server) handleUserReset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if u.Superadmin() {
+		s.instanceFlash(w, r, views.T(r.Context(), "flash.resetowner"))
+		return
+	}
 	pw := r.FormValue("password")
 	if len(pw) < 8 {
 		s.instanceFlash(w, r, views.T(r.Context(), "flash.pwshort"))
@@ -2206,14 +2251,18 @@ func (s *Server) handleDeleteOrg(w http.ResponseWriter, r *http.Request) {
 	s.orgsFlash(w, r, views.Tf(r.Context(), "flash.orgdeleted", ns.Slug))
 }
 
-// memberTarget resolves who a membership post is about: the typed username or
-// email from the add dialog, or the user id a member row's own form carries.
-func (s *Server) memberTarget(r *http.Request) (*store.User, error) {
-	if login := strings.TrimSpace(r.FormValue("user")); login != "" {
-		return s.db.GetUserByLogin(login)
+// memberTarget resolves who a membership post is about: the typed username from
+// the add dialog, or the user id a member row's own form carries. Never an
+// email address: nothing verifies those, so whoever typed a colleague's address
+// into their own profile would receive the colleague's invitation. And an id
+// only names someone already in the account, or counting upwards would list
+// every user on the instance.
+func (s *Server) memberTarget(r *http.Request, accountID int64) (*store.User, error) {
+	if name := strings.TrimSpace(r.FormValue("user")); name != "" {
+		return s.db.GetUserByName(name)
 	}
 	uid, err := strconv.ParseInt(r.FormValue("user_id"), 10, 64)
-	if err != nil {
+	if err != nil || s.db.MemberRole(accountID, uid) == "" {
 		return nil, store.ErrNotFound
 	}
 	return s.db.GetUser(uid)
@@ -2232,7 +2281,7 @@ func (s *Server) handleSetMember(w http.ResponseWriter, r *http.Request) {
 	// an org admin who has to type the name already knows who they are adding,
 	// and a silent success would leave them wondering. What they no longer get
 	// is the list — see addMemberDialog.
-	target, err := s.memberTarget(r)
+	target, err := s.memberTarget(r, ns.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		s.flashRedirect(w, r, "/admin/org/"+ns.Slug, views.T(r.Context(), "flash.nouser"))
 		return
@@ -2245,7 +2294,8 @@ func (s *Server) handleSetMember(w http.ResponseWriter, r *http.Request) {
 	if r.FormValue("role") == "admin" {
 		role = "admin"
 	}
-	if s.db.MemberRole(ns.ID, target.ID) == "" { // adding, not editing
+	previous := s.db.MemberRole(ns.ID, target.ID)
+	if previous == "" { // adding, not editing
 		if err := s.checkMemberQuota(r.Context(), ns); err != nil {
 			// The quota message is itself a catalog string (quota.members).
 			s.flashRedirect(w, r, "/admin/org/"+ns.Slug, err.Error())
@@ -2256,7 +2306,9 @@ func (s *Server) handleSetMember(w http.ResponseWriter, r *http.Request) {
 		s.flashStore(w, r, "/admin/org/"+ns.Slug, err)
 		return
 	}
-	s.notifyOrgMembership(target, ns.Slug, role)
+	if role != previous {
+		s.notifyOrgMembership(target, ns.Slug, role)
+	}
 	s.flashRedirect(w, r, "/admin/org/"+ns.Slug, views.Tf(r.Context(), "flash.memberrole", target.Name, views.T(r.Context(), "role."+role), ns.Slug))
 }
 

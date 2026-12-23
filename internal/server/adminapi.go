@@ -16,7 +16,7 @@ import (
 // registerAdminAPI wires the JSON management API (/api/v1/…). Every endpoint
 // requires a token carrying the "admin" perm — the remote twin of the local
 // `xilo cache`/`xilo token` commands and the dashboard.
-func (s *Server) registerAdminAPI(mux *http.ServeMux) {
+func (s *Server) registerAdminAPI(mux router) {
 	mux.HandleFunc("GET /api/v1/caches", s.apiAdmin(s.apiListCaches))
 	mux.HandleFunc("POST /api/v1/caches", s.apiCreateCache)
 	mux.HandleFunc("GET /api/v1/caches/{account}/{name}", s.apiNS("configure", s.apiGetCache))
@@ -134,8 +134,8 @@ func (s *Server) apiCreateCache(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Account = t.Account
 	}
-	if strings.Contains(req.Name, "/") || strings.Contains(req.Account, "/") {
-		apiError(w, http.StatusBadRequest, "names cannot contain '/'")
+	if strings.Contains(req.Account, "/") {
+		apiError(w, http.StatusBadRequest, "account names cannot contain '/'")
 		return
 	}
 	// create tokens work within their scope; admin tokens anywhere.
@@ -366,7 +366,7 @@ func (s *Server) apiCreateToken(w http.ResponseWriter, r *http.Request) {
 		}
 		nsID = ns.ID
 	}
-	secret, t, err := s.db.CreateToken(nsID, req.Name, req.Caches, req.Perms, req.Expires)
+	secret, t, err := s.db.CreateToken(nsID, req.Name, req.Caches, req.Perms, s.capTokenExpiry(req.Expires))
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return

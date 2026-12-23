@@ -8,7 +8,7 @@ var es = map[string]string{
 	// flashes
 	"flash.gcdone":          "Se eliminaron %d chunks y se liberaron %s.",
 	"flash.rotated":         "Clave de firma rotada. Actualiza trusted-public-keys en todas partes:",
-	"flash.badname":         "Los nombres no pueden contener «/».",
+	"flash.badname":         "Solo letras, dígitos, «-», «_» y «.», hasta 64.",
 	"flash.notadmin":        "No administras esta cuenta.",
 	"flash.cachecreated":    "Caché %s creada.",
 	"flash.cachedeleted":    "Caché %s eliminada.",
@@ -26,6 +26,7 @@ var es = map[string]string{
 	"flash.pwchanged":       "Contraseña cambiada.",
 	"flash.pwreset":         "Contraseña restablecida para %s.",
 	"flash.totpon":          "Doble factor activado.",
+	"flash.totpalready":     "El doble factor ya está activo. Desactívalo primero.",
 	"flash.totpoff":         "Doble factor desactivado.",
 	"flash.pkremoved":       "Passkey eliminada.",
 	"flash.nouser":          "No existe ese usuario.",
@@ -37,6 +38,7 @@ var es = map[string]string{
 	"flash.userapproved":    "%s aprobado.",
 	"flash.userdeleted":     "Usuario %s eliminado.",
 	"flash.delowner":        "No se puede eliminar a un superadministrador.",
+	"flash.resetowner":      "Un superadministrador cambia su contraseña en la página de su propia cuenta.",
 	"flash.ownsorgs":        "Posee organizaciones. Elimínalas primero.",
 	"flash.delself":         "No puedes eliminar tu propia cuenta.",
 	"flash.badorgname":      "Nombre de organización no válido.",
@@ -363,6 +365,8 @@ var es = map[string]string{
 	// passkeys
 	"set.passkeys":   "Passkeys",
 	"pk.removetitle": "¿Eliminar la passkey?",
+	"pk.addtitle":    "Añadir passkey",
+	"pk.addhint":     "Inicia sesión sin contraseña ni código.",
 	"pk.removemsg":   "«%s» ya no podrá iniciar sesión.",
 
 	// confirmations
@@ -461,6 +465,7 @@ var es = map[string]string{
 	"action.new":          "Nuevo",
 	"action.create":       "Crear",
 	"action.add":          "Añadir",
+	"action.continue":     "Continuar",
 	"action.reset":        "Restablecer",
 	"empty.none":          "Nada todavía.",
 	"empty.nomatch":       "Sin resultados.",

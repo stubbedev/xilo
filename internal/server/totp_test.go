@@ -13,24 +13,27 @@ func TestTOTPVerify(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	code := totpCode(secret, now)
 
-	if !totpVerify(secret, code, now) {
-		t.Fatal("current code should verify")
-	}
-	// within skew (±1 step of 30s)
-	if !totpVerify(secret, code, now.Add(25*time.Second)) {
-		t.Error("code should verify within skew window")
-	}
-	// far outside → reject
-	if totpVerify(secret, code, now.Add(5*time.Minute)) {
-		t.Error("stale code should not verify")
-	}
-	// wrong code → reject
-	if totpVerify(secret, "000000", now) && code != "000000" {
-		t.Error("wrong code should not verify")
-	}
-	// malformed
-	if totpVerify(secret, "12", now) {
-		t.Error("short code should not verify")
+	step := totpStep(now)
+	wrong := wrongCode(secret)
+	for _, tc := range []struct {
+		name string
+		code string
+		at   time.Time
+		ok   bool
+	}{
+		{"current", code, now, true},
+		{"one step late", code, now.Add(totpPeriod), true},
+		{"one step early", code, now.Add(-totpPeriod), true},
+		{"two steps late", code, now.Add(2 * totpPeriod), false},
+		{"two steps early", code, now.Add(-2 * totpPeriod), false},
+		{"wrong", wrong, time.Now(), false},
+		{"short", "12", now, false},
+		{"empty", "", now, false},
+	} {
+		got, ok := totpVerify(secret, tc.code, tc.at)
+		if ok != tc.ok || (ok && got != step) {
+			t.Errorf("%s: step %d, %v; want step %d, %v", tc.name, got, ok, step, tc.ok)
+		}
 	}
 }
 

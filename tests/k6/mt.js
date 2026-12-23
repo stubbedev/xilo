@@ -148,7 +148,7 @@ export default function () {
   const settings = http.get(`${BASE}/admin/settings`);
   const am = String(settings.body).match(/users\/(\d+)\/approve/);
   if (!am) fail("no pending approve form for alice");
-  const aliceId = am[1]; // reused later for the member-quota check
+  const aliceId = am[1];
   res = http.post(`${BASE}/admin/users/${aliceId}/approve`);
   must(res, "owner approves alice", (r) => r.status === 200);
   logout();
@@ -197,8 +197,8 @@ export default function () {
   res = http.post(`${BASE}/admin/neworg`, { name: "borg" });
   must(res, "bob creates org (plan allows)", (r) => r.status === 200);
   // borg starts with bob as its only member; plan caps members at 1, so
-  // adding alice (by numeric user id) is refused with the quota message.
-  res = http.post(`${BASE}/admin/org/borg/members`, { user_id: aliceId, role: "user" });
+  // adding alice is refused with the quota message.
+  res = http.post(`${BASE}/admin/org/borg/members`, { user: "alice", role: "user" });
   must(res, "member add blocked by plan quota", (r) => String(r.body).includes("at most"));
   logout();
 

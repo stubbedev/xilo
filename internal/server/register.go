@@ -21,7 +21,7 @@ import (
 // user and organization. Accounts and caches work the same either way — this
 // flag governs signup, not tenancy.
 
-func (s *Server) registerTenancy(mux *http.ServeMux) {
+func (s *Server) registerTenancy(mux router) {
 	mux.HandleFunc("GET /register", s.handleRegisterForm)
 	mux.HandleFunc("POST /register", s.handleRegister)
 	mux.HandleFunc("POST /admin/settings/instance", s.handleInstanceSettings)
@@ -72,7 +72,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	// Registrations share the login limiter bucket: same bcrypt cost, same
 	// abuse profile.
-	if !s.logins.allow(s.clientIP(r)) {
+	if !s.allowLogin(r) {
 		uiFail(w, r, http.StatusTooManyRequests, views.T(r.Context(), "err.throttled"), nil)
 		return
 	}

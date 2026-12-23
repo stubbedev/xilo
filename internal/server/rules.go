@@ -35,10 +35,25 @@ func (s *Server) capTokenExpiry(expires int64) int64 {
 		return expires
 	}
 	limit := time.Now().Unix() + max
-	if expires == 0 || expires > limit {
+	if expires == neverExpires || expires > limit {
 		return limit
 	}
 	return expires
+}
+
+const neverExpires = 0
+
+// formTokenExpiry reads the expiry a token form asks for, held to the
+// instance's maximum. unset is what a form that names neither a lifetime nor
+// "permanent" means.
+func (s *Server) formTokenExpiry(r *http.Request, unset int64) int64 {
+	expires := unset
+	if r.FormValue("permanent") != "" {
+		expires = neverExpires
+	} else if secs, _ := strconv.ParseInt(r.FormValue("ttl"), 10, 64); secs > 0 {
+		expires = time.Now().Unix() + secs
+	}
+	return s.capTokenExpiry(expires)
 }
 
 // defaultPlan is the plan a signup lands on when the form names none.

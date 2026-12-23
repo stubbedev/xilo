@@ -92,7 +92,7 @@ var en = map[string]string{
 	// one-shot flash messages (server handlers)
 	"flash.gcdone":          "Removed %d chunks, freed %s.",
 	"flash.rotated":         "Signing key rotated. Update trusted-public-keys everywhere:",
-	"flash.badname":         "Names cannot contain '/'.",
+	"flash.badname":         "Use letters, digits, '-', '_' and '.' only, up to 64.",
 	"flash.notadmin":        "You do not administer this account.",
 	"flash.cachecreated":    "Cache %s created.",
 	"flash.cachedeleted":    "Cache %s deleted.",
@@ -110,6 +110,7 @@ var en = map[string]string{
 	"flash.pwchanged":       "Password changed.",
 	"flash.pwreset":         "Password reset for %s.",
 	"flash.totpon":          "Two-factor enabled.",
+	"flash.totpalready":     "Two-factor is already on. Disable it first.",
 	"flash.totpoff":         "Two-factor disabled.",
 	"flash.pkremoved":       "Passkey removed.",
 	"flash.nouser":          "No such user.",
@@ -121,6 +122,7 @@ var en = map[string]string{
 	"flash.userapproved":    "%s approved.",
 	"flash.userdeleted":     "User %s deleted.",
 	"flash.delowner":        "A superadmin cannot be deleted.",
+	"flash.resetowner":      "A superadmin changes their password on their own account page.",
 	"flash.ownsorgs":        "They own organizations. Delete those first.",
 	"flash.delself":         "You cannot delete your own account.",
 	"flash.badorgname":      "Invalid organization name.",
@@ -579,6 +581,8 @@ var en = map[string]string{
 	// passkeys
 	"set.passkeys":   "Passkeys",
 	"pk.removetitle": "Remove passkey?",
+	"pk.addtitle":    "Add passkey",
+	"pk.addhint":     "It signs you in without a password or code.",
 	"pk.removemsg":   "“%s” will no longer be able to sign in.",
 
 	// confirmations
@@ -608,18 +612,19 @@ var en = map[string]string{
 	"users.hint":        "A sign-in on this instance.",
 
 	// generic actions
-	"action.new":    "New",
-	"action.create": "Create",
-	"action.add":    "Add",
-	"action.reset":  "Reset",
-	"empty.none":    "None yet.",
-	"empty.nomatch": "No matches.",
-	"action.cancel": "Cancel",
-	"action.clear":  "Clear",
-	"action.save":   "Save",
-	"action.delete": "Delete",
-	"action.edit":   "Edit",
-	"action.remove": "Remove",
+	"action.new":      "New",
+	"action.create":   "Create",
+	"action.add":      "Add",
+	"action.continue": "Continue",
+	"action.reset":    "Reset",
+	"empty.none":      "None yet.",
+	"empty.nomatch":   "No matches.",
+	"action.cancel":   "Cancel",
+	"action.clear":    "Clear",
+	"action.save":     "Save",
+	"action.delete":   "Delete",
+	"action.edit":     "Edit",
+	"action.remove":   "Remove",
 
 	// not found
 	"nf.doc":   "Not found",

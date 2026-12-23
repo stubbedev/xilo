@@ -8,7 +8,7 @@ var fr = map[string]string{
 	// flashes
 	"flash.gcdone":          "%d chunks supprimés, %s libérés.",
 	"flash.rotated":         "Clé de signature renouvelée. Mettez à jour trusted-public-keys partout :",
-	"flash.badname":         "Les noms ne peuvent pas contenir « / ».",
+	"flash.badname":         "Uniquement lettres, chiffres, « - », « _ » et « . », 64 au maximum.",
 	"flash.notadmin":        "Vous n'administrez pas ce compte.",
 	"flash.cachecreated":    "Cache %s créé.",
 	"flash.cachedeleted":    "Cache %s supprimé.",
@@ -26,6 +26,7 @@ var fr = map[string]string{
 	"flash.pwchanged":       "Mot de passe modifié.",
 	"flash.pwreset":         "Mot de passe réinitialisé pour %s.",
 	"flash.totpon":          "Double authentification activée.",
+	"flash.totpalready":     "La double authentification est déjà active. Désactivez-la d'abord.",
 	"flash.totpoff":         "Double authentification désactivée.",
 	"flash.pkremoved":       "Passkey supprimée.",
 	"flash.nouser":          "Utilisateur introuvable.",
@@ -37,6 +38,7 @@ var fr = map[string]string{
 	"flash.userapproved":    "%s approuvé.",
 	"flash.userdeleted":     "Utilisateur %s supprimé.",
 	"flash.delowner":        "Un superadministrateur ne peut pas être supprimé.",
+	"flash.resetowner":      "Un superadministrateur change son mot de passe depuis sa propre page de compte.",
 	"flash.ownsorgs":        "Cette personne possède des organisations. Supprimez-les d'abord.",
 	"flash.delself":         "Vous ne pouvez pas supprimer votre propre compte.",
 	"flash.badorgname":      "Nom d'organisation invalide.",
@@ -363,6 +365,8 @@ var fr = map[string]string{
 	// passkeys
 	"set.passkeys":   "Passkeys",
 	"pk.removetitle": "Supprimer la passkey ?",
+	"pk.addtitle":    "Ajouter une passkey",
+	"pk.addhint":     "Elle vous connecte sans mot de passe ni code.",
 	"pk.removemsg":   "« %s » ne pourra plus servir à se connecter.",
 
 	// confirmations
@@ -461,6 +465,7 @@ var fr = map[string]string{
 	"action.new":          "Nouveau",
 	"action.create":       "Créer",
 	"action.add":          "Ajouter",
+	"action.continue":     "Continuer",
 	"action.reset":        "Réinitialiser",
 	"empty.none":          "Rien pour le moment.",
 	"empty.nomatch":       "Aucun résultat.",

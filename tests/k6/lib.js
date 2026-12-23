@@ -23,6 +23,24 @@ export const ADMIN_USER = __ENV.ADMIN_USER || "admin";
 // nix-base32 alphabet (no e, o, u, t).
 const NIX32 = "0123456789abcdfghijklmnpqrsvwxyz";
 
+// nix32 encodes hex bytes the way nix prints a hash.
+export function nix32(hex) {
+  const bytes = hex.match(/../g).map((b) => parseInt(b, 16));
+  let out = "";
+  for (let i = Math.ceil((bytes.length * 8) / 5) - 1; i >= 0; i--) {
+    const at = Math.floor((i * 5) / 8);
+    const shift = (i * 5) % 8;
+    out += NIX32[((bytes[at] >> shift) | ((bytes[at + 1] || 0) << (8 - shift))) & 31];
+  }
+  return out;
+}
+
+// fingerprintDigest names one exact path for adoption: the sha256 of the
+// string nix signs for it.
+export function fingerprintDigest(storePath, narHex, narSize, references) {
+  return crypto.sha256(`1;${storePath};sha256:${nix32(narHex)};${narSize};${references.join(",")}`, "hex");
+}
+
 // defaultTarget is the single-tenant cache addressed when a helper is called
 // without an explicit target.
 export function defaultTarget() {

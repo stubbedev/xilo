@@ -13,10 +13,10 @@ import (
 
 func TestLoginLimiterBucket(t *testing.T) {
 	now := time.Unix(1000, 0)
-	l := newLoginLimiter()
+	l := newAttemptLimiter()
 	l.now = func() time.Time { return now }
 
-	for i := range loginBurst {
+	for i := range attemptBurst {
 		if !l.allow("1.2.3.4") {
 			t.Fatalf("attempt %d within burst denied", i)
 		}
@@ -29,7 +29,7 @@ func TestLoginLimiterBucket(t *testing.T) {
 		t.Fatal("independent ip throttled")
 	}
 	// One refill interval → exactly one more attempt.
-	now = now.Add(loginRefill)
+	now = now.Add(attemptRefill)
 	if !l.allow("1.2.3.4") {
 		t.Fatal("refilled token denied")
 	}
@@ -38,7 +38,7 @@ func TestLoginLimiterBucket(t *testing.T) {
 	}
 	// Long idle → back to full burst, capped.
 	now = now.Add(time.Hour)
-	for i := range loginBurst {
+	for i := range attemptBurst {
 		if !l.allow("1.2.3.4") {
 			t.Fatalf("post-idle attempt %d denied", i)
 		}
@@ -50,7 +50,7 @@ func TestLoginLimiterBucket(t *testing.T) {
 
 func TestLoginLimiterPrune(t *testing.T) {
 	now := time.Unix(1000, 0)
-	l := newLoginLimiter()
+	l := newAttemptLimiter()
 	l.now = func() time.Time { return now }
 	for i := range 5000 {
 		l.allow(string(rune(i)) + ".ip")
@@ -116,7 +116,7 @@ func TestLoginRateLimited(t *testing.T) {
 	_, _, ts := newTestServer(t, true)
 	form := url.Values{"password": {"wrong"}}
 	var last int
-	for range loginBurst + 2 {
+	for range attemptBurst + 2 {
 		resp, err := http.Post(ts.URL+"/admin/login", "application/x-www-form-urlencoded",
 			strings.NewReader(form.Encode()))
 		if err != nil {

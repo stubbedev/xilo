@@ -55,9 +55,7 @@ templ Account(d AccountData) {
 								TriggerIcon:    "shield-off",
 								TriggerVariant: button.VariantOutline,
 							}) {
-								@Field("totp-off-current", T(ctx, "set.current")) {
-									@input.Input(input.Props{ID: "totp-off-current", Name: "current", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "current-password"}})
-								}
+								@currentPasswordField("totp-off-current")
 							}
 						} else {
 							@totpEnrollDialog()
@@ -93,7 +91,9 @@ templ Account(d AccountData) {
 									IconOnly:       true,
 									TriggerTooltip: T(ctx, "action.remove"),
 									TriggerVariant: button.VariantGhost,
-								})
+								}) {
+									@currentPasswordField("pk-" + strconv.FormatInt(pk.ID, 10) + "-current")
+								}
 							</div>
 						}
 					</div>
@@ -170,9 +170,7 @@ templ passwordDialog() {
 		}
 		@DialogBox(T(ctx, "login.password"), T(ctx, "set.password"), false) {
 			<form method="post" action="/admin/account/password" class="mt-2 space-y-4">
-				@Field("cur-pw", T(ctx, "set.current")) {
-					@input.Input(input.Props{ID: "cur-pw", Name: "current", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "current-password"}})
-				}
+				@currentPasswordField("cur-pw")
 				@Field("new-pw", T(ctx, "set.new")) {
 					@input.Input(input.Props{ID: "new-pw", Name: "new", Type: input.TypePassword, Required: true, Attributes: pwCheckAttrs()})
 				}
@@ -186,35 +184,61 @@ templ passwordDialog() {
 	}
 }
 
-// totpEnrollDialog is the enrolment step. The dialog is on the page and opens
-// like any other; the same click asks the server for a secret and fills the
-// body with the QR, because there is nothing to draw until one exists.
+// currentPasswordField is the step-up field of every form that changes how the
+// account signs in.
+templ currentPasswordField(id string) {
+	@Field(id, T(ctx, "set.current")) {
+		@input.Input(input.Props{ID: id, Name: "current", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "current-password"}})
+	}
+}
+
+// TOTPConfirmBody is the enrolment dialog before there is a secret to draw: the
+// password that asks the server for one.
+templ TOTPConfirmBody(errMsg string) {
+	<form
+		method="post"
+		action="/admin/account/totp/enroll"
+		class="space-y-4"
+		hx-post="/admin/account/totp/enroll"
+		hx-target="#totp-body"
+		hx-swap="innerHTML"
+	>
+		@currentPasswordField("totp-on-current")
+		if errMsg != "" {
+			<p class="text-sm text-warning">{ errMsg }</p>
+		}
+		@DialogFooter("dlg-totp", "arrow-right", T(ctx, "action.continue"))
+	</form>
+}
+
+// totpEnrollDialog is the enrolment step: the password first, then the QR takes
+// the form's place in the same dialog.
 templ totpEnrollDialog() {
 	@dialog.Dialog(dialog.Props{ID: "dlg-totp"}) {
 		@dialog.Trigger(dialog.TriggerProps{For: "dlg-totp"}) {
-			@button.Button(button.Props{
-				Size: button.SizeSm, Variant: button.VariantOutline, Type: button.TypeButton,
-				Attributes: templ.Attributes{
-					"hx-post":   "/admin/account/totp/enroll",
-					"hx-target": "#totp-body",
-					"hx-swap":   "innerHTML",
-				},
-			}) {
-				@Icon("shield")
-				<span>{ T(ctx, "set.2fa.enable") }</span>
-			}
+			@rowOpener("shield", T(ctx, "set.2fa.enable"))
 		}
 		@DialogBox(T(ctx, "set.enroll"), T(ctx, "set.enrollhint"), false) {
-			<div id="totp-body" class="mt-2"></div>
+			<div id="totp-body" class="mt-2">
+				@TOTPConfirmBody("")
+			</div>
 		}
 	}
 }
 
-// passkeyAddButton starts the browser's own passkey ceremony.
+// passkeyAddButton takes the password, then starts the browser's own passkey
+// ceremony.
 templ passkeyAddButton() {
-	@button.Button(button.Props{Size: button.SizeSm, Variant: button.VariantOutline, Type: button.TypeButton, Attributes: templ.Attributes{"onclick": templ.JSFuncCall("xiloPasskeyRegister")}}) {
-		@Icon("plus")
-		<span>{ T(ctx, "action.add") }</span>
+	@dialog.Dialog(dialog.Props{ID: "dlg-passkey"}) {
+		@dialog.Trigger(dialog.TriggerProps{For: "dlg-passkey"}) {
+			@PlusButton(T(ctx, "action.add"))
+		}
+		@DialogBox(T(ctx, "pk.addtitle"), T(ctx, "pk.addhint"), false) {
+			<form class="mt-2 space-y-4" hx-boost="false" onsubmit="event.preventDefault(); xiloPasskeyRegister(this)">
+				@currentPasswordField("pk-current")
+				@DialogFooter("dlg-passkey", "fingerprint-pattern", T(ctx, "action.continue"))
+			</form>
+		}
 	}
 }
 

@@ -71,7 +71,8 @@ binary:
   ahead of deletion.
 - Optional self-service signup with approval, and plans capping caches,
   members, storage, retention and organization creation.
-- Sign-in is rate-limited per IP and supports TOTP 2FA and passkeys.
+- Sign-in is rate-limited per IP (per /64 on IPv6) and supports TOTP 2FA and
+  passkeys. Changing the password, 2FA or a passkey asks for the current password.
 - Optionally, signing keys and TOTP secrets are encrypted at rest and token
   hashes keyed with `database.salt`.
 

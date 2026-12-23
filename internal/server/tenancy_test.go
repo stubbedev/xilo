@@ -172,7 +172,7 @@ func TestAdminOrgAndMembers(t *testing.T) {
 
 	// members: add with role, edit role, unknown user, remove, owner guard
 	carl, _ := db.CreateUser("carl", "", passHash(t, "carlpass123"), "user")
-	path, b = postFlash(t, c, ts.URL+"/admin/org/acme/members", url.Values{"user_id": {itoa(carl.ID)}, "role": {"admin"}})
+	path, b = postFlash(t, c, ts.URL+"/admin/org/acme/members", url.Values{"user": {carl.Name}, "role": {"admin"}})
 	if path != "/admin/org/acme" || !contains(b, "is now a") || db.MemberRole(acme.ID, carl.ID) != "admin" {
 		t.Errorf("add member → %s role=%q %.120q", path, db.MemberRole(acme.ID, carl.ID), b)
 	}

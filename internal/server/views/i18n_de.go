@@ -8,7 +8,7 @@ var de = map[string]string{
 	// flashes
 	"flash.gcdone":          "%d Chunks entfernt, %s freigegeben.",
 	"flash.rotated":         "Signaturschlüssel rotiert. Aktualisieren Sie trusted-public-keys überall:",
-	"flash.badname":         "Namen dürfen kein '/' enthalten.",
+	"flash.badname":         "Nur Buchstaben, Ziffern, '-', '_' und '.', höchstens 64 Zeichen.",
 	"flash.notadmin":        "Sie verwalten dieses Konto nicht.",
 	"flash.cachecreated":    "Cache %s erstellt.",
 	"flash.cachedeleted":    "Cache %s gelöscht.",
@@ -26,6 +26,7 @@ var de = map[string]string{
 	"flash.pwchanged":       "Passwort geändert.",
 	"flash.pwreset":         "Passwort für %s zurückgesetzt.",
 	"flash.totpon":          "Zwei-Faktor aktiviert.",
+	"flash.totpalready":     "Zwei-Faktor ist bereits aktiv. Deaktivieren Sie es zuerst.",
 	"flash.totpoff":         "Zwei-Faktor deaktiviert.",
 	"flash.pkremoved":       "Passkey entfernt.",
 	"flash.nouser":          "Benutzer nicht gefunden.",
@@ -37,6 +38,7 @@ var de = map[string]string{
 	"flash.userapproved":    "%s freigegeben.",
 	"flash.userdeleted":     "Benutzer %s gelöscht.",
 	"flash.delowner":        "Ein Superadmin kann nicht gelöscht werden.",
+	"flash.resetowner":      "Ein Superadmin ändert das Passwort auf der eigenen Kontoseite.",
 	"flash.ownsorgs":        "Diese Person besitzt Organisationen. Löschen Sie diese zuerst.",
 	"flash.delself":         "Sie können Ihr eigenes Konto nicht löschen.",
 	"flash.badorgname":      "Ungültiger Organisationsname.",
@@ -363,6 +365,8 @@ var de = map[string]string{
 	// passkeys
 	"set.passkeys":   "Passkeys",
 	"pk.removetitle": "Passkey entfernen?",
+	"pk.addtitle":    "Passkey hinzufügen",
+	"pk.addhint":     "Damit melden Sie sich ohne Passwort und Code an.",
 	"pk.removemsg":   "Mit „%s“ ist die Anmeldung nicht mehr möglich.",
 
 	// confirmations
@@ -461,6 +465,7 @@ var de = map[string]string{
 	"action.new":          "Neu",
 	"action.create":       "Erstellen",
 	"action.add":          "Hinzufügen",
+	"action.continue":     "Weiter",
 	"action.reset":        "Zurücksetzen",
 	"empty.none":          "Noch nichts.",
 	"empty.nomatch":       "Keine Treffer.",

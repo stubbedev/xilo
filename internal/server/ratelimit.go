@@ -3,16 +3,18 @@ package server
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 )
 
-// loginLimiter throttles password attempts per client IP. bcrypt costs
+// attemptLimiter throttles password attempts per key: the client's network
+// for a sign-in, the account for a step-up inside a session. bcrypt costs
 // ~100ms of CPU per attempt, so an unthrottled /admin/login is a free
 // CPU-exhaustion vector (and a brute-force one). Token bucket: burst of 5,
 // one token back every 10s, entries pruned lazily.
-type loginLimiter struct {
+type attemptLimiter struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
 	now     func() time.Time // test seam
@@ -24,16 +26,16 @@ type bucket struct {
 }
 
 const (
-	loginBurst  = 10
-	loginRefill = 10 * time.Second // one attempt back per this interval
+	attemptBurst  = 10
+	attemptRefill = 10 * time.Second // one attempt back per this interval
 )
 
-func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{buckets: map[string]*bucket{}, now: time.Now}
+func newAttemptLimiter() *attemptLimiter {
+	return &attemptLimiter{buckets: map[string]*bucket{}, now: time.Now}
 }
 
-// allow reports whether ip may attempt a login now, consuming a token if so.
-func (l *loginLimiter) allow(ip string) bool {
+// allow reports whether key may make an attempt now, consuming a token if so.
+func (l *attemptLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -41,20 +43,20 @@ func (l *loginLimiter) allow(ip string) bool {
 	// Lazy prune: full buckets carry no state worth keeping.
 	if len(l.buckets) > 4096 {
 		for k, b := range l.buckets {
-			if now.Sub(b.last) > loginBurst*loginRefill {
+			if now.Sub(b.last) > attemptBurst*attemptRefill {
 				delete(l.buckets, k)
 			}
 		}
 	}
 
-	b := l.buckets[ip]
+	b := l.buckets[key]
 	if b == nil {
-		b = &bucket{tokens: loginBurst, last: now}
-		l.buckets[ip] = b
+		b = &bucket{tokens: attemptBurst, last: now}
+		l.buckets[key] = b
 	}
-	b.tokens += now.Sub(b.last).Seconds() / loginRefill.Seconds()
-	if b.tokens > loginBurst {
-		b.tokens = loginBurst
+	b.tokens += now.Sub(b.last).Seconds() / attemptRefill.Seconds()
+	if b.tokens > attemptBurst {
+		b.tokens = attemptBurst
 	}
 	b.last = now
 	if b.tokens < 1 {
@@ -62,6 +64,28 @@ func (l *loginLimiter) allow(ip string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+func (s *Server) allowLogin(r *http.Request) bool {
+	if s.logins.allow(limiterKey(s.clientIP(r))) {
+		return true
+	}
+	s.metrics.authFailures.Add(1)
+	return false
+}
+
+// limiterKey folds an IPv6 address into its /64, the smallest block a single
+// subscriber is handed: per address, one client would own 2^64 buckets.
+func limiterKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
 }
 
 // clientIP extracts the real client IP for rate limiting and activities.

@@ -101,20 +101,15 @@ func TestRegistrationFlow(t *testing.T) {
 	}
 
 	// Member quota: plan allows 2 members (carol + one more). Members are
-	// added by user id (picker), not free text.
-	dave, err := db.CreateUser("dave", "", "h", "user")
-	if err != nil {
-		t.Fatal(err)
+	// added by username.
+	for _, name := range []string{"dave", "erin"} {
+		if _, err := db.CreateUser(name, "", "h", "user"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	erin, err := db.CreateUser("erin", "", "h", "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	daveID := strconv.FormatInt(dave.ID, 10)
-	erinID := strconv.FormatInt(erin.ID, 10)
-	resp, _ = ac.PostForm(ts.URL+"/admin/org/carols-org/members", url.Values{"user_id": {daveID}, "role": {"user"}})
+	resp, _ = ac.PostForm(ts.URL+"/admin/org/carols-org/members", url.Values{"user": {"dave"}, "role": {"user"}})
 	resp.Body.Close()
-	resp, _ = ac.PostForm(ts.URL+"/admin/org/carols-org/members", url.Values{"user_id": {erinID}, "role": {"user"}})
+	resp, _ = ac.PostForm(ts.URL+"/admin/org/carols-org/members", url.Values{"user": {"erin"}, "role": {"user"}})
 	if b := body(t, resp); !contains(b, "at most 2 members") {
 		t.Fatalf("member quota: %.200q", b)
 	}
@@ -147,9 +142,9 @@ func TestOrgManagementAuthz(t *testing.T) {
 
 	al := loginAs(t, ts, "alice", "alicepass1")
 
-	// Org admin adds carol by id — no instance-admin rights needed.
+	// Org admin adds carol by name — no instance-admin rights needed.
 	resp, _ := al.PostForm(ts.URL+"/admin/org/acme/members",
-		url.Values{"user_id": {itoa(carol.ID)}, "role": {"user"}})
+		url.Values{"user": {carol.Name}, "role": {"user"}})
 	resp.Body.Close()
 	if db.MemberRole(acme.ID, carol.ID) != "user" {
 		t.Fatal("org admin could not add a member")

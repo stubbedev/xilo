@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stubbedev/xilo/internal/store"
@@ -32,7 +33,18 @@ func TestAuditMiddleware(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	ok.ServeHTTP(httptest.NewRecorder(), req) // recorded, actor = token name
 
-	hit(ok, "POST", "/admin/caches")                 // recorded
+	bootstrapAdmin(t, db)
+	session, err := s.sess.create(adminID(t, db))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedIn := httptest.NewRequest(http.MethodPost, "/admin/caches", nil)
+	signedIn.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
+	signedIn.Header.Set("User-Agent", strings.Repeat("a", 4*maxAuditText))
+	ok.ServeHTTP(httptest.NewRecorder(), signedIn) // recorded, actor = user
+
+	hit(ok, "POST", "/admin/caches")                 // skip: nobody signed in
+	hit(ok, "POST", "/admin/logout")                 // skip: nobody signed in
 	hit(ok, "DELETE", "/api/v1/caches/acme/web")     // recorded
 	hit(ok, "GET", "/admin/caches")                  // skip: read
 	hit(ok, "POST", "/admin/account/password/check") // skip: /check handshake
@@ -53,7 +65,8 @@ func TestAuditMiddleware(t *testing.T) {
 	if es[0].Method != http.MethodDelete || es[0].Path != "/api/v1/caches/acme/web" {
 		t.Fatalf("newest entry wrong: %+v", es[0])
 	}
-	if es[1].Method != http.MethodPost || es[1].Path != "/admin/caches" || es[1].Status != 200 {
+	if es[1].Method != http.MethodPost || es[1].Path != "/admin/caches" || es[1].Status != 200 ||
+		es[1].Actor != "admin" || len(es[1].UserAgent) != maxAuditText {
 		t.Fatalf("oldest entry wrong: %+v", es[1])
 	}
 }
