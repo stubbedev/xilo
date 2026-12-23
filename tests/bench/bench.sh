@@ -293,7 +293,7 @@ run_xilo() {
     return
   }
   docker run -d --name bench-xilo -p "127.0.0.1:$XILO_PORT:8080" \
-    -v bench-xilo-data:/data -e XILO_ADMIN_PASSWORD=bench xilo:bench >/dev/null
+    -v bench-xilo-data:/data -e XILO_ADMIN_PASSWORD=bench-admin xilo:bench >/dev/null
   local url=http://127.0.0.1:$XILO_PORT
   wait_up "$url/healthz" || {
     skip xilo "healthz never came up"

@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { fail, input, saveState, sleep, workDir } from "./common.mjs";
+import { fail, input, recordCredentials, saveState, sleep, snapshotCredentials, workDir } from "./common.mjs";
 
 const readyTimeoutMs = 60_000;
 const platforms = {
@@ -84,11 +84,16 @@ async function main() {
   }
   const pushing = pushEnabled(input("push") || "auto", token);
   const dir = workDir();
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const xilo = install(dir, input("version") || "latest");
   const env = { ...process.env, XILO_URL: url, XILO_TOKEN: token };
-  execFileSync(xilo, ["login", url], { stdio: "inherit", env });
-  execFileSync(xilo, ["use", cache], { stdio: "inherit", env });
+  const credentials = snapshotCredentials();
+  try {
+    execFileSync(xilo, ["login", url], { stdio: "inherit", env });
+    execFileSync(xilo, ["use", cache], { stdio: "inherit", env });
+  } finally {
+    recordCredentials(credentials);
+  }
   if (pushing) {
     await startWatcher(xilo, cache, dir, env);
   }

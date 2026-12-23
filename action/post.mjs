@@ -1,8 +1,8 @@
 import fs from "node:fs";
 
-import { fail, input, sleep, state } from "./common.mjs";
+import { fail, input, restoreCredentials, sleep, state } from "./common.mjs";
 
-async function main() {
+async function drain() {
   const files = { log: state("log"), pid: state("pid"), status: state("status") };
   if (files.pid === "") {
     return;
@@ -38,6 +38,14 @@ async function main() {
   const status = fs.readFileSync(files.status, "utf8").trim();
   if (status !== "0") {
     throw new Error(`xilo watch exited with status ${status}; some paths were not pushed (see the log above)`);
+  }
+}
+
+async function main() {
+  try {
+    await drain();
+  } finally {
+    restoreCredentials();
   }
 }
 

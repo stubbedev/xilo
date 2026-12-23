@@ -39,8 +39,10 @@ the push client. It needs no other services.
 Run the server:
 
 ```sh
-docker run -d -p 8080:8080 -v xilo-data:/data \
-  -e XILO_ADMIN_PASSWORD=change-me ghcr.io/stubbedev/xilo:latest
+export XILO_ADMIN_PASSWORD=$(openssl rand -hex 16)
+docker run -d -p 127.0.0.1:8080:8080 -v xilo-data:/data \
+  -e XILO_ADMIN_PASSWORD ghcr.io/stubbedev/xilo:latest
+echo "admin password: $XILO_ADMIN_PASSWORD"
 ```
 
 Open <http://localhost:8080/admin>, sign in as `admin`, then create a cache and a push
@@ -171,7 +173,7 @@ CI measures these numbers and commits them; none are typed in by hand.
 
 ```sh
 nix develop    # go, templ, air, just, golangci-lint, ...
-just dev       # live-reload server with demo data on :8090 (admin / demo)
+just dev       # live-reload server with demo data on :8090 (admin / demo-demo)
 just check     # everything CI runs
 ```
 

@@ -34,6 +34,7 @@
         ./nix/shell.nix
         ./nix/hm-module.nix
         ./nix/nixos-module.nix
+        ./nix/module-checks.nix
       ];
     };
 }

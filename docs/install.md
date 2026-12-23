@@ -3,9 +3,14 @@
 ## Docker
 
 ```sh
-docker run -d -p 8080:8080 -v xilo-data:/data \
-  -e XILO_ADMIN_PASSWORD=change-me ghcr.io/stubbedev/xilo:latest
+export XILO_ADMIN_PASSWORD=$(openssl rand -hex 16)
+docker run -d -p 127.0.0.1:8080:8080 -v xilo-data:/data \
+  -e XILO_ADMIN_PASSWORD ghcr.io/stubbedev/xilo:latest
+echo "admin password: $XILO_ADMIN_PASSWORD"
 ```
+
+The port is published on loopback only. To reach the server from other machines,
+put a TLS proxy in front of it rather than publishing the port.
 
 [`examples/docker-compose.yml`](../examples/docker-compose.yml) is the same
 deployment with a restart policy and a commented S3 block;
@@ -54,8 +59,9 @@ Module usage is documented under [NixOS module](configuration.md#nixos-module) a
 ## First run
 
 `XILO_ADMIN_PASSWORD` (or `admin.password`) seeds the first user on an empty
-database: username `admin`, instance role superadmin. Once any user exists the
-value is ignored, so a stale environment variable cannot reset a password. On
+database: username `admin`, instance role superadmin. It has to be 8 to 72 bytes
+long. Once any user exists the value is ignored, so a stale environment variable
+cannot reset a password, and changing it does not change yours. On
 an instance with `self_service` off, boot also creates a workspace named
 `admin` and makes that user its owner.
 

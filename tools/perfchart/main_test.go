@@ -464,6 +464,33 @@ func TestRunRefusesAnUnclosedRegion(t *testing.T) {
 	}
 }
 
+func TestFillLeavesWhatIsNotARegion(t *testing.T) {
+	c := chart{}
+	drawn := "<!-- perfchart:compare -->\n" + c.markdown("compare", "p") + "<!-- /perfchart:compare -->"
+	const old = "<!-- perfchart:compare -->\nold\n<!-- /perfchart:compare -->"
+	for name, tc := range map[string]struct {
+		doc, want string
+		names     int
+	}{
+		"empty":                  {"", "", 0},
+		"no region":              {"text\n", "text\n", 0},
+		"one":                    {"a\n" + old + "\nb", "a\n" + drawn + "\nb", 1},
+		"repeated":               {old + old, drawn + drawn, 2},
+		"unknown chart is kept":  {"<!-- perfchart:other -->\nold\n<!-- /perfchart:other -->", "<!-- perfchart:other -->\nold\n<!-- /perfchart:other -->", 1},
+		"marker without newline": {"<!-- perfchart:other --> x\n" + old, "<!-- perfchart:other --> x\n" + drawn, 1},
+		"malformed name":         {"<!-- perfchart:NO -->\n" + old, "<!-- perfchart:NO -->\n" + drawn, 1},
+		"mentioned in prose":     {"`<!-- perfchart:` opens\n" + old, "`<!-- perfchart:` opens\n" + drawn, 1},
+	} {
+		got, names, err := fill(tc.doc, "p", map[string]chart{"compare": c})
+		if err != nil || got != tc.want || len(names) != tc.names {
+			t.Errorf("%s: %q, %v, %v; want %q and %d names", name, got, names, err, tc.want, tc.names)
+		}
+	}
+	if _, _, err := fill("<!-- perfchart:a -->\n<!-- /perfchart:b -->", "p", nil); err == nil || !strings.Contains(err.Error(), "closed by") {
+		t.Errorf("mismatched markers: %v", err)
+	}
+}
+
 func TestRunWithoutAnyInput(t *testing.T) {
 	dir := t.TempDir()
 	if err := run(filepath.Join(dir, "nope"), filepath.Join(dir, "nope.json"), filepath.Join(dir, "perf"), nil, false); err == nil {

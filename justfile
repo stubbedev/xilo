@@ -182,7 +182,7 @@ sync-vendor-hash:
 # Strict read-only check: the nix package builds with the committed
 # vendorHash (catches go.mod/flake drift; what CI runs on PRs).
 nix-check:
-    nix build .#default --no-link
+    nix build .#default ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).module-secrets" --no-link
     @echo "nix package in sync"
 
 # Known vulnerabilities in the dependency graph, filtered to the ones actually
@@ -211,9 +211,10 @@ coverage:
 # Everything CI checks.
 check: lint test css-check platforms-check schema-check toolchain-check nix-check brand-check action-check coverage
 
-# Syntax-check the GitHub Action's scripts.
+# Syntax-check the GitHub Action's scripts and run their tests.
 action-check:
     for f in action/*.mjs; do node --check "$f"; done
+    node --test action/*.test.mjs
 
 # ─────────────────────────── Run & Dev ───────────────────────────
 
@@ -482,6 +483,11 @@ _release-checks:
         echo "Error: not on default branch '$DEFAULT_BRANCH' (currently on '$BRANCH')." >&2
         exit 1
     fi
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "Error: the tree has uncommitted or untracked files; commit or remove them first:" >&2
+        git status --short >&2
+        exit 1
+    fi
     # Catch up with the remote first. CI answers every push to the default
     # branch with a generated-artifact commit of its own, so a tree that was
     # in sync when you last pushed is behind by the time you release — and the
@@ -509,7 +515,7 @@ _release-checks:
     just check
     if [ -n "$(git status --porcelain)" ]; then
         echo "Changes detected (formatting / generated artifacts / schema). Committing..."
-        git add -A
+        git add -u
         git commit -m "chore: sync generated artifacts for release"
     fi
     echo "Updating flake.lock..."

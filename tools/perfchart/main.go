@@ -22,7 +22,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,34 +126,64 @@ func run(k6Dir, benchFile, outDir string, docs []string, verify bool) error {
 	return nil
 }
 
-var region = regexp.MustCompile(`(?s)<!-- perfchart:([a-z0-9-]+) -->\n.*?<!-- /perfchart:([a-z0-9-]+) -->`)
+const (
+	regionOpen  = "<!-- perfchart:"
+	regionClose = "<!-- /perfchart:"
+	markerEnd   = " -->"
+)
+
+func isMarkerName(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-'
+	})
+}
+
+// cutMarker splits s around the first start+NAME+end marker.
+func cutMarker(s, start, end string) (before, name, after string, found bool) {
+	for from := 0; ; {
+		i := strings.Index(s[from:], start)
+		if i < 0 {
+			return s, "", "", false
+		}
+		at := from + i
+		from = at + len(start)
+		if name, after, found = strings.Cut(s[from:], end); found && isMarkerName(name) {
+			return s[:at], name, after, true
+		}
+	}
+}
 
 func fill(doc, chartPath string, charts map[string]chart) (string, []string, error) {
 	var names []string
-	var failure error
-	out := region.ReplaceAllStringFunc(doc, func(m string) string {
-		sub := region.FindStringSubmatch(m)
-		open, closing := sub[1], sub[2]
+	var out strings.Builder
+	rest := doc
+	for {
+		before, open, body, found := cutMarker(rest, regionOpen, markerEnd+"\n")
+		if !found {
+			break
+		}
+		old, closing, after, found := cutMarker(body, regionClose, markerEnd)
+		if !found {
+			break
+		}
 		if open != closing {
-			failure = fmt.Errorf("region perfchart:%s is closed by /perfchart:%s", open, closing)
-			return m
+			return "", nil, fmt.Errorf("region perfchart:%s is closed by /perfchart:%s", open, closing)
 		}
 		names = append(names, open)
-		c, ok := charts[open]
-		if !ok {
-			return m
+		contents := old
+		if c, ok := charts[open]; ok {
+			contents = c.markdown(open, chartPath)
 		}
-		return "<!-- perfchart:" + open + " -->\n" + c.markdown(open, chartPath) + "<!-- /perfchart:" + open + " -->"
-	})
-	if failure != nil {
-		return "", nil, failure
+		out.WriteString(before + regionOpen + open + markerEnd + "\n" + contents + regionClose + open + markerEnd)
+		rest = after
 	}
+	out.WriteString(rest)
 	for name := range charts {
-		if strings.Contains(doc, "<!-- perfchart:"+name+" -->") && !slices.Contains(names, name) {
-			return "", nil, fmt.Errorf("region perfchart:%s has no closing <!-- /perfchart:%s -->", name, name)
+		if strings.Contains(doc, regionOpen+name+markerEnd) && !slices.Contains(names, name) {
+			return "", nil, fmt.Errorf("region perfchart:%s has no closing %s%s%s", name, regionClose, name, markerEnd)
 		}
 	}
-	return out, names, nil
+	return out.String(), names, nil
 }
 
 func writeAtomic(path, contents string) error {

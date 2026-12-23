@@ -30,7 +30,7 @@ jobs:
           for pr in $prs; do
             buckets=$(gh pr checks "$pr" --json bucket --jq '[.[].bucket]|unique|join(",")' 2>/dev/null || echo "none")
             case "$buckets" in
-              *fail*)     echo "#$pr: checks failing ($buckets) — leaving for a human"; continue ;;
+              *fail*|*cancel*) echo "#$pr: checks failed or cancelled ($buckets) — leaving for a human"; continue ;;
               *pending*)  echo "#$pr: checks still running ($buckets)"; continue ;;
               *pass*)     ;;
               *)          echo "#$pr: no passing checks ($buckets) — refusing to merge blind"; continue ;;

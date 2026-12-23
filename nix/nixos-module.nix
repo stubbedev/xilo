@@ -1,7 +1,6 @@
 # NixOS module: `services.xilo.enable = true;` runs the server under
 # systemd and puts the client CLI in systemPackages. Config lives in
-# `settings` (rendered to YAML); secrets go in `environmentFile`
-# (XILO_ADMIN_PASSWORD, XILO_S3_ACCESS_KEY, XILO_S3_SECRET_KEY) so they
+# `settings` (rendered to YAML); secrets go in `environmentFile`, so they
 # stay out of the world-readable Nix store.
 {self, ...}: {
   flake.nixosModules.default = {
@@ -36,8 +35,8 @@
         '';
         description = ''
           Server configuration, rendered to xilo.yaml.
-          See xilo.example.yaml for all keys. Do not put secrets here —
-          use {option}`services.xilo.environmentFile`.
+          See xilo.example.yaml for all keys. Secrets are refused here:
+          they go in {option}`services.xilo.environmentFile`.
         '';
       };
 
@@ -46,14 +45,22 @@
         default = null;
         example = "/run/secrets/xilo.env";
         description = ''
-          systemd EnvironmentFile with secrets, e.g.
-          XILO_ADMIN_PASSWORD=... (also XILO_S3_ACCESS_KEY /
-          XILO_S3_SECRET_KEY for S3 storage).
+          systemd EnvironmentFile with the secrets: XILO_ADMIN_PASSWORD,
+          XILO_SALT, XILO_DATABASE_URL, XILO_SMTP_PASSWORD,
+          XILO_S3_ACCESS_KEY and XILO_S3_SECRET_KEY, and for a backend under
+          `storages` XILO_STORAGE_<NAME>_S3_ACCESS_KEY and
+          XILO_STORAGE_<NAME>_S3_SECRET_KEY. Readable by root only.
         '';
       };
     };
 
     config = lib.mkIf cfg.enable {
+      assertions = import ./secrets.nix {
+        inherit lib;
+        inherit (cfg) settings;
+        option = "services.xilo.settings";
+      };
+
       services.xilo.settings = {
         listen = lib.mkDefault ":8080";
         data_dir = lib.mkDefault "/var/lib/xilo";

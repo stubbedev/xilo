@@ -4,7 +4,8 @@
 just release-patch   # or release-minor / release-major
 ```
 
-It refuses to run off the default branch, catches up with `origin` first, runs
+It refuses to run off the default branch or on a tree with uncommitted or
+untracked files, catches up with `origin` first, runs
 `just check`, resyncs the schema, `flake.lock` and `vendorHash` (committing any
 drift), pushes the branch, and only then tags and pushes the tag.
 `just release-preview` shows the next version numbers without doing anything.
@@ -46,7 +47,8 @@ That one push does everything automatable:
   `XILO_TOKEN` secret. A tag it missed is pushed by running the workflow by
   hand with that tag.
 - **Docker workflow** publishes `ghcr.io/stubbedev/xilo` tagged `latest`,
-  `<version>`, and the commit SHA.
+  `<version>`, and the commit SHA. `latest` moves only here: a push to the
+  default branch publishes `master` and its SHA.
 - **major-tag job** force-moves the floating major tag (`v2`) to the new
   release, so `uses: stubbedev/xilo@v2` consumers get it immediately.
 

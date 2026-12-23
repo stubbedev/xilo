@@ -25,7 +25,7 @@ jobs:
     # generate, then compiling the tree with the detector on, on two cores.
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # compose's `race` profile runs the server under `go run -race` on a
       # glibc base, with hostile GC (server-churn.yaml) and concurrent dedup
       # pushes against it. The store's whole claim is that writes funnel
@@ -52,12 +52,12 @@ jobs:
       contents: read
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - uses: ./
         with:
           url: ${{ vars.XILO_URL }}
@@ -80,8 +80,8 @@ jobs:
     # targets are added (scripts/fuzz.sh discovers them), so leave room.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -89,7 +89,7 @@ jobs:
       # corpus already covers. This is the part that finds something new.
       - name: fuzz each target for 4 minutes
         run: ./scripts/fuzz.sh 4m
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: nightly-fuzz-crashers

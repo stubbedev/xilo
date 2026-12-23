@@ -36,14 +36,14 @@ jobs:
       # the byte layout that every NarHash depends on went unverified.
       XILO_STRICT_TESTS: 1
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
       # internal/nar and internal/push diff their own serialization against
       # `nix-store --dump`; those tests are the contract, not a nicety.
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - uses: ./
         with:
           url: ${{ vars.XILO_URL }}
@@ -71,7 +71,7 @@ jobs:
         run: nix run nixpkgs#just -- platforms-check
       - run: go vet ./...
       # Stdlib-first gate (.golangci.yml) — the same set `just lint` runs.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
       - run: go build ./...
@@ -86,8 +86,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: vmactions/freebsd-vm@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
           release: "15.2"
           usesh: true
@@ -106,8 +106,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -134,8 +134,8 @@ jobs:
     outputs:
       targets: ${{ steps.list.outputs.targets }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -153,8 +153,8 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.fuzz-list.outputs.targets) }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -166,7 +166,7 @@ jobs:
         run: |
           read -r pkg name <<<"${{ matrix.target }}"
           ./scripts/fuzz.sh --one "$pkg" "$name" 30s
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: fuzz-crashers-${{ strategy.job-index }}
@@ -191,8 +191,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -213,8 +213,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -298,12 +298,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - uses: ./
         with:
           url: ${{ vars.XILO_URL }}
@@ -319,13 +319,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # real ref + write token so the auto-bump step can push the
           # refreshed vendorHash back to the default branch.
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
       - uses: ./
         with:
@@ -383,7 +383,7 @@ jobs:
           git commit -m 'chore: auto-bump nix/package.nix vendorHash [skip ci]'
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
-      - run: nix build .#default -L
+      - run: nix build .#default .#checks.x86_64-linux.module-secrets -L
 
   ops:
     name: k6 operations conformance
@@ -391,7 +391,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: run ops suite (single-tenant)
         run: docker compose -f tests/k6/compose.yaml run --rm k6 run /scripts/ops.js
       # Fresh server per suite: ops ends with tokens in the DB (bootstrap
@@ -413,13 +413,12 @@ jobs:
     name: generated artifacts in sync
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
-      - uses: actions/setup-go@v7
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -487,18 +486,37 @@ jobs:
             exit 1
           fi
 
-      # On master/main pushes: auto-commit any drift (schema, badge, charts).
-      - name: auto-commit (push)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
-        run: |
-          if [ -z "$(git status --porcelain schemas/xilo.schema.json .github/badges/coverage.json README.md docs/benchmarks.md docs/perf)" ]; then
-            echo "schema + badge + charts already in sync"; exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add schemas/xilo.schema.json .github/badges/coverage.json README.md docs/benchmarks.md docs/perf
-          git commit -m 'chore: auto-bump schema + coverage badge + perf charts [skip ci]'
-          # The Bench workflow commits charts too, so the two can collide on a
-          # week where both run; a rebase costs a second, a failed run costs
-          # the whole job.
-          git push || { git pull --rebase --autostash && git push; }
+        with:
+          name: generated
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            schemas/xilo.schema.json
+            .github/badges/coverage.json
+            README.md
+            docs/benchmarks.md
+            docs/perf
+
+  # Apart from the schema job, which runs the dependency graph's code and must
+  # not hold a token that writes.
+  commit-generated:
+    name: commit generated artifacts
+    needs: schema
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: generated
+          path: ${{ runner.temp }}/generated
+      - run: |
+          ./scripts/commit-generated.sh "$RUNNER_TEMP/generated" \
+            'chore: auto-bump schema + coverage badge + perf charts [skip ci]' \
+            schemas/xilo.schema.json .github/badges/coverage.json README.md docs/benchmarks.md docs/perf

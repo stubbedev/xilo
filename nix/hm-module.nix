@@ -28,12 +28,20 @@
           description = ''
             Server configuration written to
             {file}`$XDG_CONFIG_HOME/xilo/xilo.yaml` (used by `xilo serve`).
-            Leave empty if this machine is client-only.
+            Leave empty if this machine is client-only. Secrets are refused
+            here: the file is a link into the world-readable Nix store. Give
+            them to `xilo serve` in its environment (XILO_ADMIN_PASSWORD,
+            XILO_SALT, …).
           '';
         };
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = import ./secrets.nix {
+          inherit lib;
+          inherit (cfg) settings;
+          option = "programs.xilo.settings";
+        };
         home.packages = [cfg.package];
         xdg.configFile."xilo/xilo.yaml" = lib.mkIf (cfg.settings != {}) {
           source = settingsFormat.generate "xilo.yaml" cfg.settings;
