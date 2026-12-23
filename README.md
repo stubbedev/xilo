@@ -82,6 +82,28 @@ nix.settings = {
 `nix run` and `nix profile install` against the flake offer the cache on their own,
 through its `nixConfig`.
 
+### Upgrading from 2.0.5 or older
+
+2.0.6 contains security fixes. Most servers upgrade without any other step. These setups
+need a change first:
+
+- **NixOS or home-manager with a secret in `settings`** (admin password, `database.salt`,
+  SMTP password, S3 secret key, a database URL with a password): the build now refuses it.
+  Move it to `services.xilo.environmentFile`, or with home-manager to the environment of
+  `xilo serve`, under its [variable name](docs/configuration.md#environment-variables).
+  Keep the value of the salt: a different one cannot decrypt the stored signing keys.
+- **`--config` or `XILO_CONFIG` naming a file that does not exist**: xilo stops with an
+  error instead of using the defaults. Correct the path or remove the setting.
+- **Commands run where `./xilo.yaml` or `./data` belongs to another user**, such as root
+  running `xilo gc` in the service user's directory: they are refused. Run them as that
+  user, or name the location with `--config`, `XILO_CONFIG` or `XILO_DATA_DIR`.
+- **The admin UI over plain HTTP behind a proxy that rewrites `Host`**: sign-in and every
+  other form answer 403. Pass the original host on (nginx:
+  `proxy_set_header Host $http_host;`) or use HTTPS.
+
+The SQLite file is also no longer readable by every user on the machine. If backups run as
+another user, add that user to the file's group.
+
 ## Screenshots
 
 <table>

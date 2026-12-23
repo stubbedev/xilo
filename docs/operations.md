@@ -74,6 +74,9 @@ backend only the database needs backing up.
 
 ## Upgrading
 
+Coming from 2.0.5 or older, read the
+[README](../README.md#upgrading-from-205-or-older) first: some setups need a change.
+
 Schema migrations run at boot and are additive: a newer binary opens an older
 database, and nothing has to be exported or replayed.
 
