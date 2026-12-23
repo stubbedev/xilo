@@ -63,31 +63,40 @@ func Open(path string) (*DB, error) { return open(path, 1) }
 // acknowledged push survives power loss, at a per-write latency cost.
 func OpenDurable(path string) (*DB, error) { return open(path, 2) }
 
-const dbFileMode = 0o600
+const (
+	dbFileMode = 0o600
+
+	walSuffix = "-wal"
+	shmSuffix = "-shm"
+)
 
 // restrictFile makes a database file unreadable to other users before SQLite
 // opens it: it holds signing keys and password hashes. SQLite gives the -wal and
-// -shm files the mode of the main one. Group access an operator granted stays.
+// -shm files the mode of the main one, but only when it creates them. Group
+// access an operator granted stays.
 func restrictFile(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, dbFileMode)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
 	f.Close()
-	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+	var mode os.FileMode
+	for _, name := range []string{path, path + walSuffix, path + shmSuffix} {
 		info, err := os.Stat(name)
-		if errors.Is(err, os.ErrNotExist) {
+		if name != path && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("check the mode of %s: %w", name, err)
 		}
-		mode := info.Mode().Perm()
-		if mode&0o007 == 0 {
+		if name == path {
+			mode = info.Mode().Perm() &^ 0o007
+		}
+		if info.Mode().Perm() == mode {
 			continue
 		}
-		if err := os.Chmod(name, mode&^0o007); err != nil {
-			return fmt.Errorf("make %s unreadable to other users: %w", name, err)
+		if err := os.Chmod(name, mode); err != nil {
+			return fmt.Errorf("keep other users out of %s: %w", name, err)
 		}
 	}
 	return nil

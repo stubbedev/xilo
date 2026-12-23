@@ -24,7 +24,7 @@ func (db *DB) Version() (Version, bool) {
 type walIndex struct{ header []byte }
 
 func openWALIndex(dbPath string) (*walIndex, error) {
-	path := dbPath + "-shm"
+	path := dbPath + shmSuffix
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open wal-index: %w", err)
