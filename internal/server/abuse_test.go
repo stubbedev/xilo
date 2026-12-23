@@ -77,7 +77,7 @@ func heldForm(t *testing.T, ts *httptest.Server, c *userClient, path string, for
 }
 
 func bearer(secret string) http.Header {
-	return http.Header{api.HeaderAuthorization: {"Bearer " + secret}}
+	return http.Header{api.HeaderAuthorization: {api.BearerPrefix + secret}}
 }
 
 func TestAFormIsJudgedWhenItArrives(t *testing.T) {
@@ -167,7 +167,7 @@ func (b untouchedBody) Read([]byte) (int, error) {
 
 func TestBodiesAreNotReadForStrangers(t *testing.T) {
 	s, db, _ := newTestServerCfg(t, func(c *config.Config) { c.Security.AllowOpenBootstrap = false })
-	must(db.CreateCache("default", "c", true, 40))
+	must(db.CreateCache("admin", "private", true, 40))
 	h := s.Handler()
 	for _, r := range everyRoute(t, s) {
 		if r.isUI() || (r.method != http.MethodPost && r.method != http.MethodPut && r.method != http.MethodPatch) {
@@ -175,7 +175,7 @@ func TestBodiesAreNotReadForStrangers(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(r.method, r.path, untouchedBody{t}))
-		if w.Code != http.StatusUnauthorized && w.Code != http.StatusNotFound {
+		if w.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s → %d", r.method, r.path, w.Code)
 		}
 	}
@@ -339,6 +339,24 @@ func TestUnregisteredChunksCountAgainstThePlan(t *testing.T) {
 	}
 }
 
+func TestAnUploadPastThePlanIsRefused(t *testing.T) {
+	_, db, ts := newTestServerCfg(t, nil)
+	c := must(db.CreateCache("default", "c", true, 40))
+	plan := must(db.CreatePlan(&store.Plan{Name: "tiny", MaxStorage: 10}))
+	if err := db.SetAccountPlan(c.AccountID, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		data string
+		want int
+	}{{"six by", http.StatusOK}, {"six by", http.StatusOK}, {"five!", http.StatusForbidden}, {"four", http.StatusOK}, {"1", http.StatusForbidden}} {
+		hash, _, _ := fakeNar([]byte(step.data))
+		if r := put(t, ts, api.Link(api.RouteChunk, "default", "c", hash), []byte(step.data), ""); r.StatusCode != step.want {
+			t.Errorf("upload %q → %d, want %d", step.data, r.StatusCode, step.want)
+		}
+	}
+}
+
 func TestPutPathRefusesBeforeTheDatabaseWorks(t *testing.T) {
 	_, db, ts, st := newCountingServer(t)
 	must(db.CreateCache("default", "c", true, 40))
@@ -408,8 +426,16 @@ func TestFailuresAreNotDescribedToStrangers(t *testing.T) {
 	check("/c/default/c/nar/" + h32 + ".nar")
 	raw := must(sql.Open("sqlite", s.cfg.DBPath()))
 	defer raw.Close()
-	must(raw.Exec(`ALTER TABLE caches RENAME TO gone`))
+	must(raw.Exec(`ALTER TABLE caches RENAME COLUMN pubkey TO gone`))
 	check("/c/default/other/" + h32 + ".narinfo")
+	secret, _, err := db.CreateToken(0, "root", nil, []string{store.PermAdmin}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := rawGet(t, ts, api.RouteCaches, "", secret)
+	if b := body(t, resp); resp.StatusCode != http.StatusInternalServerError || !strings.Contains(b, internalErrorMsg) || strings.Contains(b, "pubkey") {
+		t.Errorf("%s → %d %q", api.RouteCaches, resp.StatusCode, b)
+	}
 }
 
 func TestMalformedStoreHashesAreNotRemembered(t *testing.T) {
@@ -509,8 +535,11 @@ func TestTouchesAreBatchedAndForgotten(t *testing.T) {
 			t.Fatalf("%d s in: %d bumps pending, want %d", step.after, n, step.pending)
 		}
 	}
-	if len(l.current)+len(l.previous) != 1 {
-		t.Fatalf("remembers %d+%d paths, want only the recent one", len(l.current), len(l.previous))
+	for hour := range int64(10) {
+		l.touch(c.ID, fmt.Sprintf("%032d", hour), now+(6+hour)*touchInterval)
+		if n := len(l.current) + len(l.previous); n > 2 {
+			t.Fatalf("remembers %d paths after %d hours, want only the last two hours", n, hour)
+		}
 	}
 	l.flush()
 	if len(l.pending) != 0 {

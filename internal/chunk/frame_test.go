@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,7 +47,20 @@ func TestCheckFrameRefusesPadding(t *testing.T) {
 	}
 	raw := bytes.Repeat([]byte("a"), 100_000)
 	frame := enc.EncodeAll(raw, nil)
-	bloated := append(append([]byte{}, frame[:len(frame)-4]...), frame[len(frame)-4:]...)
+	var h zstd.Header
+	if err := h.Decode(frame); err != nil {
+		t.Fatal(err)
+	}
+	emptyBlocks := slices.Concat(frame[:h.HeaderSize], make([]byte, 3*len(raw)), frame[h.HeaderSize:])
+	dec, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dec.DecodeAll(emptyBlocks, nil); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("the padded frame must decode to the content: %v", err)
+	}
+	blockInSkippable := skippable(3)
+	blockInSkippable[len(blockInSkippable)-3] = 1
 	for name, b := range map[string][]byte{
 		"nothing":               nil,
 		"skippable frame first": append(skippable(64), frame...),
@@ -56,7 +70,8 @@ func TestCheckFrameRefusesPadding(t *testing.T) {
 		"trailing byte":         append(append([]byte{}, frame...), 0),
 		"cut in the checksum":   frame[:len(frame)-1],
 		"cut in the block":      frame[:len(frame)-5],
-		"larger than needed":    append(bloated, make([]byte, 2*len(raw))...),
+		"empty blocks":          emptyBlocks,
+		"block in a skippable":  blockInSkippable,
 	} {
 		if CheckFrame(b, len(raw)) == nil {
 			t.Errorf("%s was accepted", name)

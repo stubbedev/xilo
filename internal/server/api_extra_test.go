@@ -112,7 +112,7 @@ func rawGet(t *testing.T, ts *httptest.Server, path, accept, token string) *http
 		req.Header.Set(api.HeaderAcceptEncoding, accept)
 	}
 	if token != "" {
-		req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+		req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	}
 	tr := &http.Transport{DisableCompression: true}
 	resp, err := (&http.Client{Transport: tr}).Do(req)
@@ -279,7 +279,7 @@ func TestMissingPathsAndChunks(t *testing.T) {
 func scrapeMetrics(t *testing.T, ts *httptest.Server, token, query string) *http.Response {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+api.RouteMetrics+query, nil)
-	req.Header.Set(api.HeaderAuthorization, "Bearer "+token)
+	req.Header.Set(api.HeaderAuthorization, api.BearerPrefix+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
