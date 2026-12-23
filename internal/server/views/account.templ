@@ -155,6 +155,7 @@ templ emailDialog(d AccountData) {
 				@Field("email", T(ctx, "acct.emailaddr")) {
 					@input.Input(input.Props{ID: "email", Name: FieldEmail, Type: input.TypeEmail, Value: d.User.Email, Placeholder: T(ctx, "ph.email"), Attributes: templ.Attributes{"autocomplete": "email"}})
 				}
+				@currentPasswordField("email-current")
 				@DialogFooter("dlg-email", "check", T(ctx, "action.save"))
 			</form>
 		}

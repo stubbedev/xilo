@@ -331,7 +331,13 @@ func TestAccountEmail(t *testing.T) {
 	db.CreateUser("eve", "eve@example.com", passHash(t, "evepass1234"), store.RoleUser)
 	c := adminClient(t, ts)
 
-	path, b := postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldEmail: {"admin@example.com"}})
+	for _, current := range []string{"", "wrong"} {
+		_, b := postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldCurrent: {current}, views.FieldEmail: {"mallory@example.com"}})
+		if u, _ := db.GetUserByName(adminName); u.Email != "" || !contains(b, "incorrect") {
+			t.Errorf("password %q: email = %q, %.120q", current, u.Email, b)
+		}
+	}
+	path, b := postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldCurrent: {adminPass}, views.FieldEmail: {"admin@example.com"}})
 	if path != views.RouteAccount || !contains(b, "Email saved") {
 		t.Errorf("set email → %s %.120q", path, b)
 	}
@@ -340,7 +346,7 @@ func TestAccountEmail(t *testing.T) {
 		t.Errorf("email = %q", u.Email)
 	}
 	// duplicate email (unique index) surfaces as a flash, not a 500
-	_, b = postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldEmail: {"eve@example.com"}})
+	_, b = postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldCurrent: {adminPass}, views.FieldEmail: {"eve@example.com"}})
 	if !contains(b, "Could not save your email address") {
 		t.Errorf("dup email: %.120q", b)
 	}
@@ -355,7 +361,7 @@ func TestAccountEmail(t *testing.T) {
 	if contains(b, "data-palette=") {
 		t.Error("unknown palette was stored")
 	}
-	_, b = postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldEmail: {""}})
+	_, b = postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldCurrent: {adminPass}, views.FieldEmail: {""}})
 	if !contains(b, "Email cleared") {
 		t.Errorf("clear email: %.120q", b)
 	}
@@ -369,7 +375,7 @@ func TestAccountEmailRequiredMT(t *testing.T) {
 	bootstrapAdmin(t, db)
 	c := adminClient(t, ts)
 	for _, bad := range []string{"", "not-an-email"} {
-		_, b := postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldEmail: {bad}})
+		_, b := postFlash(t, c, ts.URL+views.RouteAccountEmail, url.Values{views.FieldCurrent: {adminPass}, views.FieldEmail: {bad}})
 		if !contains(b, "requires a valid email address") {
 			t.Errorf("MT email %q: %.120q", bad, b)
 		}

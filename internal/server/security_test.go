@@ -261,9 +261,10 @@ func TestStepUpIsThrottled(t *testing.T) {
 		postFlash(t, c, ts.URL+views.RoutePassword, url.Values{views.FieldCurrent: {"guess"}, views.FieldNew: {"newpassword1"}, views.FieldConfirm: {"newpassword1"}})
 	}
 	for path, form := range map[string]url.Values{
-		views.RoutePassword:    {views.FieldCurrent: {adminPass}, views.FieldNew: {"newpassword1"}, views.FieldConfirm: {"newpassword1"}},
-		views.RouteTOTPEnroll:  {views.FieldCurrent: {adminPass}},
-		views.RouteTOTPDisable: {views.FieldCurrent: {adminPass}},
+		views.RoutePassword:     {views.FieldCurrent: {adminPass}, views.FieldNew: {"newpassword1"}, views.FieldConfirm: {"newpassword1"}},
+		views.RouteAccountEmail: {views.FieldCurrent: {adminPass}, views.FieldEmail: {"mallory@example.com"}},
+		views.RouteTOTPEnroll:   {views.FieldCurrent: {adminPass}},
+		views.RouteTOTPDisable:  {views.FieldCurrent: {adminPass}},
 	} {
 		if _, b := postFlash(t, c, ts.URL+path, form); !strings.Contains(b, "Too many") {
 			t.Errorf("%s still answers after %d wrong guesses: %.200q", path, attemptBurst, b)

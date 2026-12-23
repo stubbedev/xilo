@@ -38,7 +38,7 @@ build: css generate
 # (caches, tokens, users, orgs, pushed store paths, activity) behind air, so
 # every .go/.templ/.css save rebuilds, restarts and patches the open page in
 # place (no full reload).
-# http://localhost:8090, sign in admin / demo. Ctrl-C stops.
+# http://localhost:8090, sign in admin / demo-demo. Ctrl-C stops.
 dev:
     ./scripts/dev.sh
 

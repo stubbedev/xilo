@@ -521,7 +521,9 @@ export default function () {
 
   // ---------- account email ----------
   res = http.post(`${BASE}/admin/account/email`, { email: "ops@example.com" });
-  must(res, "set account email", (r) => r.status === 200);
+  must(res, "email change needs the password", (r) => !String(r.body).includes("ops@example.com"));
+  res = http.post(`${BASE}/admin/account/email`, { current: ADMIN, email: "ops@example.com" });
+  must(res, "set account email", (r) => r.status === 200 && String(r.body).includes("ops@example.com"));
 
   // ---------- TOTP 2FA full cycle ----------
   res = http.post(`${BASE}/admin/account/totp/enroll`);

@@ -17,7 +17,7 @@ and the checked-in `.envrc` loads it whenever you `cd` in.
 
 The admin UI is [templ](https://templ.guide/) components (the
 [templUI](https://templui.io/) library) styled with
-[Tailwind CSS v4](https://tailwindcss.com/), compiled into a single embedded
+[Tailwind CSS v4](https://tailwindcss.com/), compiled into a single
 embedded stylesheet. The stylesheet is committed, so a build needs nothing but
 Go: `just css` regenerates it after a class or `input.css` change, with the
 flake's locked `tailwindcss_4`, and `just css-check` (in `just check` and CI)

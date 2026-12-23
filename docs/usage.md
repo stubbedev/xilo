@@ -242,9 +242,9 @@ With `self_service: true` the extra surface is governed from Settings:
   for new accounts (on by default, so no email infrastructure is needed).
 - Plans are quota profiles offered at `/register`: maximum caches,
   organization members, storage, retention ceiling, and whether organizations
-  may be created. No plan means no limits. An account over its storage quota
-  goes read-only for pushes while pulls keep working, and nothing is deleted
-  automatically. Retention ceilings clamp per-cache retention during the GC
+  may be created. No plan means no limits. A push that would take an account
+  past its storage quota, counted in NAR bytes before deduplication, is refused
+  with `403` while pulls keep working, and nothing is deleted automatically. Retention ceilings clamp per-cache retention during the GC
   sweep. Per-account egress is metered and displayed, not enforced.
 - Registration can create an organization on the spot when the chosen plan
   allows it, and entitled users can create more later from Settings.

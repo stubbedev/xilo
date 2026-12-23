@@ -24,8 +24,8 @@ Five limits apply, all optional:
 | `limits.total` | config, or the instance storage ceiling in Settings | evicts least-recently-pulled paths across all caches |
 | `gc.min_free` | config (`"10%"` or `"50GB"`) | when a local backend's filesystem has less free space, evicts least-recently-pulled paths stored on it until enough is reclaimable |
 
-Plan retention ceilings cap a cache's retention too. Limits are enforced by
-the sweep, not on each push, so a burst of pushes can overshoot them until the
+Plan retention ceilings cap a cache's retention too. Those limits are enforced
+by the sweep, not on each push, so a burst of pushes can overshoot them until the
 next one; `gc.min_free` is the guard against that burst filling the disk. A
 push that does hit a full disk fails with `507 Insufficient Storage`.
 

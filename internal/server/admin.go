@@ -772,6 +772,10 @@ func (s *Server) handleAccountEmail(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		return
 	}
+	if err := s.confirmPassword(r, u); err != nil {
+		s.accountFlash(w, r, stepUpMsg(r.Context(), err))
+		return
+	}
 	email := strings.TrimSpace(r.FormValue(views.FieldEmail))
 	if s.cfg.SelfService && !validEmail(email) {
 		s.accountFlash(w, r, views.T(r.Context(), "flash.emailreq"))
