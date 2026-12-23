@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-            systems: x86_64-linux riscv64-linux x86_64-freebsd aarch64-freebsd
+            systems: x86_64-linux aarch64-darwin riscv64-linux x86_64-freebsd aarch64-freebsd
           - runner: ubuntu-24.04-arm
             systems: aarch64-linux
     steps:

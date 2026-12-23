@@ -6,6 +6,10 @@
 }: let
   builder = "x86_64-linux";
   goTargets = {
+    aarch64-darwin = {
+      GOOS = "darwin";
+      GOARCH = "arm64";
+    };
     riscv64-linux = {
       GOOS = "linux";
       GOARCH = "riscv64";

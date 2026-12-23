@@ -43,10 +43,10 @@ Client-only machines can install `packages.xilo-cli`: the same CLI without
 nix profile install github:stubbedev/xilo#xilo-cli
 ```
 
-`riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd` have no CI runner of
-their own, so their packages are the same Go build cross-compiled on
-`x86_64-linux`. Tagged releases are in the [binary cache](#binary-cache);
-anything else needs an `x86_64-linux` builder, local or remote.
+The `aarch64-darwin`, `riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd`
+packages are the same Go build cross-compiled on `x86_64-linux`. Tagged releases
+are in the [binary cache](#binary-cache); anything else needs an `x86_64-linux`
+builder, local or remote.
 
 ### Binary cache
 

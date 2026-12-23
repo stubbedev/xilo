@@ -41,10 +41,10 @@ That one push does everything automatable:
   asset names, so `releases/latest/download/xilo-<os>-<arch>.tar.gz` stays a
   stable install URL) and publishes the GitHub release with generated notes.
 - **Nix cache workflow** builds `packages.default` and `packages.xilo-cli` for
-  every system the flake has (riscv64 and FreeBSD on the x86_64-linux runner,
-  by Go cross-compilation) and pushes them with their closure to the cache in
-  the `XILO_URL`/`XILO_CACHE` repository variables, with the push token in the
-  `XILO_TOKEN` secret. A tag it missed is pushed by running the workflow by
+  every system the flake has (macOS, riscv64 and FreeBSD on the
+  x86_64-linux runner, by Go cross-compilation) and pushes them with their
+  closure to the cache in the `XILO_URL`/`XILO_CACHE` repository variables, with
+  the push token in the `XILO_TOKEN` secret. A tag it missed is pushed by running the workflow by
   hand with that tag.
 - **Docker workflow** publishes `ghcr.io/stubbedev/xilo` tagged `latest`,
   `<version>`, and the commit SHA. `latest` moves only here: a push to the

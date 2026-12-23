@@ -67,8 +67,8 @@ Prebuilt binaries, the Nix flake, and the NixOS and home-manager modules are cov
 
 ### Nix binary cache
 
-Every release is built for `x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
-`x86_64-freebsd` and `aarch64-freebsd` and pushed to a public xilo
+Every release is built for `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`,
+`riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd` and pushed to a public xilo
 cache, so a flake pinned to a release tag (`github:stubbedev/xilo/<tag>`) installs
 without compiling anything:
 
