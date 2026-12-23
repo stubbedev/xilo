@@ -58,8 +58,18 @@ func TestWatchStoreRescansWhatAnInotifyOverflowDropped(t *testing.T) {
 		break
 	}
 
-	burst := queueLimit + 64
-	names := make([]string, burst)
+	const eventsPerRename = 2
+	here, there := filepath.Join(dir, "here"), filepath.Join(dir, "there")
+	if err := os.WriteFile(here, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range queueLimit/eventsPerRename + 64 {
+		if err := os.Rename(here, there); err != nil {
+			t.Fatal(err)
+		}
+		here, there = there, here
+	}
+	names := make([]string, 256)
 	for i := range names {
 		names[i] = storeName(fmt.Sprintf("burst-%d", i))
 		realise(t, dir, names[i])
@@ -81,8 +91,7 @@ func TestWatchStoreRescansWhatAnInotifyOverflowDropped(t *testing.T) {
 		}
 		return count, example
 	}
-	waitFor := max(30*time.Second, time.Duration(burst)*100*time.Microsecond)
-	for wait := time.After(waitFor); ; {
+	for wait := time.After(30 * time.Second); ; {
 		if count, _ := missing(); count == 0 {
 			break
 		}
@@ -91,10 +100,10 @@ func TestWatchStoreRescansWhatAnInotifyOverflowDropped(t *testing.T) {
 			count, example := missing()
 			select {
 			case err := <-done:
-				t.Fatalf("watchStore returned %v; %d of %d paths never reported", err, count, burst)
+				t.Fatalf("watchStore returned %v; %d of %d paths never reported", err, count, len(names))
 			default:
 			}
-			t.Fatalf("%d of %d paths never reported after the queue overflowed, e.g. %s", count, burst, example)
+			t.Fatalf("%d of %d paths never reported after the queue overflowed, e.g. %s", count, len(names), example)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
