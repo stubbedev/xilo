@@ -46,12 +46,12 @@ That one push does everything automatable:
   closure to the cache in the `XILO_URL`/`XILO_CACHE` repository variables, with
   the push token in the `XILO_TOKEN` secret. Its last job downloads every package
   from the public cache into an empty store, so a green run means the release is
-  there.
+  there. GitHub cancels a macOS job it finds no runner for; the run is then red
+  and starts the next one itself.
 - **Release cache workflow** asks the public cache for the packages of every
   release from v2.0.0 on, once an hour, and starts the Nix cache workflow for a
-  release that misses one: GitHub cancels a macOS job it finds no runner for. The
-  cache drops what nobody asks for within its retention, and the hourly question
-  counts as asking.
+  release that misses one. The cache drops what nobody asks for within its
+  retention, and the hourly question counts as asking.
 - **Docker workflow** publishes `ghcr.io/stubbedev/xilo` tagged `latest`,
   `<version>`, and the commit SHA. `latest` moves only here: a push to the
   default branch publishes `master` and its SHA.

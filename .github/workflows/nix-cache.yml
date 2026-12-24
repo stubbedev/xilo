@@ -40,6 +40,26 @@ jobs:
           push: "true"
       - run: scripts/release-cache.sh build "$TAG"
 
+  # GitHub cancels a job it finds no runner for, after about 20 minutes. A build
+  # that fails is left to release-cache.yml, so a broken one is not tried nonstop.
+  retry:
+    needs: push
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          unbuilt=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.conclusion == "cancelled") | .name')
+          if [ -n "$unbuilt" ]; then
+            echo "::warning::No runner for: ${unbuilt//$'\n'/, }. Building $TAG again."
+            gh workflow run nix-cache.yml --field tag="$TAG"
+          fi
+
   # Without a token and into an empty store, so this passes only if a user gets
   # every package without building anything.
   verify:
