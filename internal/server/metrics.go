@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"runtime"
@@ -24,6 +25,7 @@ func (s *Server) restoreCounters() {
 		var snap map[string]int64
 		if err := json.Unmarshal([]byte(v), &snap); err == nil {
 			s.metrics.restore(snap)
+			s.lastSavedCounters = v
 		}
 	}
 	s.stat.lastPull = s.metrics.reqTotal.Load()
@@ -40,9 +42,11 @@ func (s *Server) persistCounters() {
 	if err != nil || string(b) == s.lastSavedCounters {
 		return
 	}
-	if err := s.db.SetSetting(countersKey, string(b)); err == nil {
-		s.lastSavedCounters = string(b)
+	if err := s.db.SetSetting(countersKey, string(b)); err != nil {
+		log.Printf("status: persist counters: %v", err)
+		return
 	}
+	s.lastSavedCounters = string(b)
 }
 
 // metrics holds process counters exposed at /metrics in Prometheus text format.

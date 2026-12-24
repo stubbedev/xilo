@@ -51,6 +51,8 @@ type statusRing struct {
 // chart data comes from in-process atomics and costs nothing.
 const globalEveryTicks = 12
 
+// startStatusSampler samples until ctx ends, then saves what the last tick has
+// not. Cancel ctx once the requests to be counted are done.
 func (s *Server) startStatusSampler(ctx context.Context) {
 	s.background.Go(func() {
 		s.sampleStatus() // prime the ring and the cached GlobalStats right away
@@ -59,18 +61,34 @@ func (s *Server) startStatusSampler(ctx context.Context) {
 		for {
 			select {
 			case <-ctx.Done():
-				// No final flush: ctx cancels at shutdown, and a DB write here
-				// races the caller closing the DB right after RunContext
-				// returns. The 5s tick already persisted everything but the
-				// last interval — losing ≤5s of totals beats a shutdown panic.
+				s.recordStatus()
+				s.stat.mu.Lock()
+				m := s.stat.minuteLocked()
+				s.stat.mu.Unlock()
+				s.saveMinute(m)
 				return
 			case <-t.C:
-				s.sampleStatus()
-				s.flushEgress()
-				s.persistCounters()
+				s.recordStatus()
 			}
 		}
 	})
+}
+
+func (s *Server) recordStatus() {
+	s.sampleStatus()
+	s.flushEgress()
+	s.persistCounters()
+}
+
+// minuteLocked is the rollup of the minute being accumulated, as it stands.
+func (r *statusRing) minuteLocked() store.MetricMinute {
+	return store.MetricMinute{TS: r.curMin, Req: r.minReq, Lat: r.minLat, Bps: r.minBps, Stored: r.global.StoredBytes}
+}
+
+func (s *Server) saveMinute(m store.MetricMinute) {
+	if err := s.db.AddMetricMinute(m); err != nil {
+		log.Printf("status: persist metrics minute: %v", err)
+	}
 }
 
 func (s *Server) sampleStatus() {
@@ -85,7 +103,12 @@ func (s *Server) sampleStatus() {
 	r.mu.Unlock()
 	var g store.Global
 	if needGlobal {
-		g, _ = s.db.GlobalStats() // queried outside the lock so reads never stall on it
+		var err error
+		g, err = s.db.GlobalStats() // queried outside the lock so reads never stall on it
+		if err != nil {
+			log.Printf("status: refresh global stats: %v", err)
+			needGlobal = false
+		}
 	}
 
 	r.mu.Lock()
@@ -112,22 +135,15 @@ func (s *Server) sampleStatus() {
 	// Roll the current minute; flush the finished one outside the lock (the
 	// DB writer must never be waited on while readers want this mutex).
 	minute := time.Now().Unix() / 60 * 60
-	var flush *store.MetricMinute
 	if r.curMin != 0 && minute != r.curMin {
-		flush = &store.MetricMinute{TS: r.curMin, Req: r.minReq, Lat: r.minLat, Bps: r.minBps, Stored: p.Stored}
+		finished := r.minuteLocked()
+		s.background.Go(func() { s.saveMinute(finished) })
 		r.minReq, r.minLat, r.minBps = 0, 0, 0
 	}
 	r.curMin = minute
 	r.minReq = max(r.minReq, p.ReqPerSec)
 	r.minLat = max(r.minLat, p.LatMs)
 	r.minBps = max(r.minBps, p.NarBps)
-	if flush != nil {
-		s.background.Go(func() {
-			if err := s.db.AddMetricMinute(*flush); err != nil {
-				log.Printf("status: persist metrics minute: %v", err)
-			}
-		})
-	}
 }
 
 // seriesSet is one computed dashboard window: four aligned series plus their

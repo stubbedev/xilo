@@ -298,9 +298,11 @@ func TestMetricsAddRangePrune(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// same-ts add replaces, not duplicates
-	if err := db.AddMetricMinute(MetricMinute{TS: base, Req: 9}); err != nil {
-		t.Fatal(err)
+	// a minute saved in parts is one row: peak rates, latest byte count
+	for _, part := range []MetricMinute{{TS: base, Req: 9, Lat: 0.1, Stored: 50}, {TS: base, Req: 1, Lat: 0.2, Bps: 200, Stored: 7}} {
+		if err := db.AddMetricMinute(part); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	all, err := db.MetricRange(0, 1<<62)
@@ -308,10 +310,10 @@ func TestMetricsAddRangePrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(all) != 3 {
-		t.Fatalf("got %d rows, want 3 (old pruned, same-ts replaced)", len(all))
+		t.Fatalf("got %d rows, want 3 (old pruned, same-ts merged)", len(all))
 	}
-	if all[0].Req != 9 {
-		t.Fatalf("replace not applied: %+v", all[0])
+	if want := (MetricMinute{TS: base, Req: 9, Lat: 0.5, Bps: 200, Stored: 7}); all[0] != want {
+		t.Fatalf("merged minute = %+v, want %+v", all[0], want)
 	}
 
 	// half-open range [from, to)

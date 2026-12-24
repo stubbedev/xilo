@@ -419,6 +419,7 @@ func (s *Server) flushEgress() {
 		if n > 0 {
 			if err := s.db.AddEgress(k.(int64), month, n); err != nil {
 				v.(*atomic.Int64).Add(n) // retry next tick
+				log.Printf("status: persist egress of account %d: %v", k.(int64), err)
 			}
 		}
 		return true

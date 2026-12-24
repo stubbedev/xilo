@@ -21,7 +21,8 @@ type MetricMinute struct {
 const metricsRetention = 90 * 24 * time.Hour
 
 // AddMetricMinute persists one rollup and prunes expired rows while it holds
-// the writer anyway (usually deletes zero or one row).
+// the writer anyway (usually deletes zero or one row). A minute saved in parts,
+// as a restart does, keeps the highest rates and the latest byte count.
 func (db *DB) AddMetricMinute(m MetricMinute) error {
 	return db.write(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM metrics_minutes WHERE ts < ?`,
@@ -29,7 +30,11 @@ func (db *DB) AddMetricMinute(m MetricMinute) error {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO metrics_minutes (ts, req, lat, bps, stored) VALUES (?,?,?,?,?)
-			 ON CONFLICT (ts) DO UPDATE SET req=excluded.req, lat=excluded.lat, bps=excluded.bps, stored=excluded.stored`,
+			 ON CONFLICT (ts) DO UPDATE SET
+				req = CASE WHEN excluded.req > metrics_minutes.req THEN excluded.req ELSE metrics_minutes.req END,
+				lat = CASE WHEN excluded.lat > metrics_minutes.lat THEN excluded.lat ELSE metrics_minutes.lat END,
+				bps = CASE WHEN excluded.bps > metrics_minutes.bps THEN excluded.bps ELSE metrics_minutes.bps END,
+				stored = excluded.stored`,
 			m.TS, m.Req, m.Lat, m.Bps, m.Stored)
 		return err
 	})

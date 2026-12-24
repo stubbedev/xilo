@@ -62,7 +62,7 @@ type Server struct {
 	stat         statusRing
 	started      time.Time
 	// lastSavedCounters is the JSON of the last persisted metrics snapshot;
-	// only the status-sampler goroutine touches it.
+	// after New, only the status-sampler goroutine touches it.
 	lastSavedCounters string
 	// background tracks the loops RunContext starts so it can wait them out
 	// before returning: the caller closes the DB right after, and what a loop
@@ -221,12 +221,14 @@ func (s *Server) RunContext(ctx context.Context) error {
 	// Cancel the loops on every return path, not just the signalled one, and
 	// let a sweep already running finish before the caller closes the DB.
 	ctx, stopBG := context.WithCancel(ctx)
-	defer func() { stopBG(); s.background.Wait() }()
+	// The sampler outlives the drain, so its final save counts those requests.
+	samplerCtx, stopSampler := context.WithCancel(context.WithoutCancel(ctx))
+	defer func() { stopBG(); stopSampler(); s.background.Wait() }()
 	defer reqLog.flush()
 	s.startGC(ctx)
 	s.startFsck(ctx)
 	s.startAuditPrune(ctx)
-	s.startStatusSampler(ctx)
+	s.startStatusSampler(samplerCtx)
 
 	srv := s.httpServer()
 
