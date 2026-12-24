@@ -25,8 +25,8 @@ type DB struct {
 	wr       chan wtask
 	wrClosed chan error // the outcome of closing the writer's connection
 	wal      *walIndex
-	// closing is read-held by every write for its whole duration, so Close
-	// waits those out and no write starts once closed is set.
+	// closing is read-held by every write and Version for its whole duration, so
+	// Close waits those out and none starts once closed is set.
 	closing sync.RWMutex
 	closed  bool
 	// pg is set when backed by Postgres: r is a normal concurrent pool and
@@ -244,7 +244,7 @@ func (db *DB) Close() error {
 		return db.r.Close()
 	}
 	close(db.wr)
-	return errors.Join(<-db.wrClosed, db.r.Close())
+	return errors.Join(<-db.wrClosed, db.r.Close(), db.wal.Close())
 }
 
 // pgDDL translates the canonical (SQLite-syntax) schema below for Postgres.

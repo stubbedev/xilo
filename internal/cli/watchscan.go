@@ -56,7 +56,7 @@ func (s *storeScan) entry(name []byte) error {
 		return nil
 	}
 	s.names++
-	key := unsafe.String(unsafe.SliceData(name), len(name))
+	key := memory.BorrowString(name)
 	fresh := true
 	if last, ok := s.present.Ptr(key); ok {
 		fresh = *last != s.epoch-1

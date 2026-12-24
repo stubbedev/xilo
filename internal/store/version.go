@@ -1,42 +1,51 @@
 package store
 
 import (
-	"encoding/binary"
+	"errors"
 	"fmt"
-	"os"
-	"syscall"
+
+	memory "github.com/stubbedev/memory-go"
 )
 
 const (
-	walIndexHeaderSize = 48
-	walIndexFormat     = 3007000
+	walIndexWordSize = 4
+	walIndexFormat   = 3007000
 )
 
-type Version [walIndexHeaderSize]byte
+type Version [12]uint32
 
 func (db *DB) Version() (Version, bool) {
 	if db.wal == nil {
 		return Version{}, false
 	}
-	return Version(db.wal.header), true
+	db.closing.RLock()
+	defer db.closing.RUnlock()
+	if db.closed {
+		return Version{}, false
+	}
+	return db.wal.version(), true
 }
 
-type walIndex struct{ header []byte }
+type walIndex struct{ file *memory.ConstFile }
 
 func openWALIndex(dbPath string) (*walIndex, error) {
 	path := dbPath + shmSuffix
-	f, err := os.Open(path)
+	file, err := memory.OpenConstFilePrefix(path, walIndexWordSize*len(Version{}))
 	if err != nil {
-		return nil, fmt.Errorf("open wal-index: %w", err)
+		return nil, fmt.Errorf("map wal-index: %w", err)
 	}
-	defer f.Close()
-	header, err := syscall.Mmap(int(f.Fd()), 0, walIndexHeaderSize, syscall.PROT_READ, syscall.MAP_SHARED)
-	if err != nil {
-		return nil, fmt.Errorf("map wal-index %s: %w", path, err)
+	if got := file.LoadUint32(0); got != walIndexFormat {
+		return nil, errors.Join(fmt.Errorf("wal-index %s has format %d, want %d", path, got, walIndexFormat), file.Close())
 	}
-	if got := binary.NativeEndian.Uint32(header); got != walIndexFormat {
-		_ = syscall.Munmap(header)
-		return nil, fmt.Errorf("wal-index %s has format %d, want %d", path, got, walIndexFormat)
-	}
-	return &walIndex{header: header}, nil
+	return &walIndex{file: file}, nil
 }
+
+func (w *walIndex) version() Version {
+	var v Version
+	for i := range v {
+		v[i] = w.file.LoadUint32(walIndexWordSize * i)
+	}
+	return v
+}
+
+func (w *walIndex) Close() error { return w.file.Close() }

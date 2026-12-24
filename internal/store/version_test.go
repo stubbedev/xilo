@@ -78,3 +78,16 @@ func TestVersionFollowsEveryCommit(t *testing.T) {
 		t.Fatal("version moved on a rolled-back transaction")
 	}
 }
+
+func TestVersionAfterClose(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "xilo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := db.Version(); ok {
+		t.Fatalf("a closed database reports version %v", v)
+	}
+}

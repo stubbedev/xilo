@@ -17,7 +17,7 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/cobra v1.10.2
 	github.com/stubbedev/fsd v0.0.0-20261222065444-c5217b0c5b33
-	github.com/stubbedev/memory-go v0.6.1
+	github.com/stubbedev/memory-go v0.9.0
 	github.com/templui/templui v1.13.4
 	golang.org/x/crypto v0.61.0
 	golang.org/x/sys v0.51.0

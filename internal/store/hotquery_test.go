@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unsafe"
 
+	memory "github.com/stubbedev/memory-go"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
@@ -136,7 +136,7 @@ func reprepares(conn *sql.Conn, query string) (int64, error) {
 		}
 		st := reflect.ValueOf(e.Value.(*cachedStmt).stmt).Elem()
 		tlsField := st.FieldByName("c").Elem().FieldByName("tls")
-		tls := reflect.NewAt(tlsField.Type(), unsafe.Pointer(tlsField.UnsafeAddr())).Elem()
+		tls := memory.Settable(tlsField)
 		out := reflect.ValueOf(sqlite3.Xsqlite3_stmt_status).Call([]reflect.Value{
 			tls,
 			reflect.ValueOf(uintptr(st.FieldByName("pstmt").Uint())),

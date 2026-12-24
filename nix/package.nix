@@ -45,7 +45,7 @@
           ]
         );
       };
-      vendorHash = "sha256-eIlVfiPpodxfh4HZhSSNtlaFit+BJkXrNWb3TfG9eU8=";
+      vendorHash = "sha256-o9HNzNXlwlMLJfOUJengyLJtDCJef6m/rYhZLpQ5YpM=";
       proxyVendor = true;
       subPackages = ["cmd/xilo"];
       tags = lib.optional client "noserver";
