@@ -65,9 +65,8 @@ type Server struct {
 	// only the status-sampler goroutine touches it.
 	lastSavedCounters string
 	// background tracks the loops RunContext starts so it can wait them out
-	// before returning: the caller closes the DB right after, and
-	// store.DB.Close() closes the writer channel, so a loop still writing
-	// would send on it.
+	// before returning: the caller closes the DB right after, and what a loop
+	// writes later is lost.
 	background sync.WaitGroup
 	// sweeping is held by the running sweep, sweepAsked by the next one.
 	sweeping   chan struct{}

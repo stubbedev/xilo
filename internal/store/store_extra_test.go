@@ -846,9 +846,8 @@ func TestUseAfterClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// writes: closed-channel send recovers into an error
-	if err := db.PutChunk(DefaultStorage, "h", 1, 1, "k", 1); err == nil || err.Error() != "store: closed" {
-		t.Fatalf("write after close = %v, want store: closed", err)
+	if err := db.PutChunk(DefaultStorage, "h", 1, 1, "k", 1); !errors.Is(err, ErrClosed) {
+		t.Fatalf("write after close = %v, want %v", err, ErrClosed)
 	}
 	if _, err := db.CreateCache("default", "x", true, 40); err == nil {
 		t.Fatal("CreateCache after close should error")

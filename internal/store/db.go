@@ -17,10 +17,18 @@ import (
 	"time"
 )
 
+// ErrClosed is what a write gets once Close has been called.
+var ErrClosed = errors.New("store: closed")
+
 type DB struct {
-	r   *sql.DB // read pool (WAL readers never block on the writer)
-	wr  chan wtask
-	wal *walIndex
+	r        *sql.DB // read pool (WAL readers never block on the writer)
+	wr       chan wtask
+	wrClosed chan error // the outcome of closing the writer's connection
+	wal      *walIndex
+	// closing is read-held by every write for its whole duration, so Close
+	// waits those out and no write starts once closed is set.
+	closing sync.RWMutex
+	closed  bool
 	// pg is set when backed by Postgres: r is a normal concurrent pool and
 	// writes run directly on it (MVCC — no single-writer funnel needed).
 	pg bool
@@ -131,7 +139,7 @@ func open(path string, sync int) (*DB, error) {
 		r.Close()
 		return nil, err
 	}
-	db := &DB{r: r, wr: make(chan wtask), wal: wal, chunks: newChunkGuard()}
+	db := &DB{r: r, wr: make(chan wtask), wrClosed: make(chan error), wal: wal, chunks: newChunkGuard()}
 	go db.writer(w)
 	return db, nil
 }
@@ -156,10 +164,10 @@ func OpenPostgres(dsn string) (*DB, error) {
 }
 
 func (db *DB) writer(w *sql.DB) {
-	defer w.Close() // the writer goroutine owns w
 	for t := range db.wr {
 		db.runWrite(w, t)
 	}
+	db.wrClosed <- w.Close() // the writer goroutine owns w
 }
 
 // runWrite executes one write task, recovering from a panic inside fn so a
@@ -187,19 +195,17 @@ func (db *DB) runWrite(w *sql.DB, t wtask) {
 }
 
 // write runs fn inside a transaction on the single writer connection. Every
-// mutation in this package goes through here. Safe to call during/after Close:
-// fire-and-forget writers (TouchPath, metrics flush, GC tick) can race
-// shutdown, and a send on the closed channel must degrade to an error, not a
-// process-killing panic.
-func (db *DB) write(fn func(*sql.Tx) error) (err error) {
+// mutation in this package goes through here. Safe to call during and after
+// Close: a write that started before it completes, a later one is ErrClosed.
+func (db *DB) write(fn func(*sql.Tx) error) error {
+	db.closing.RLock()
+	defer db.closing.RUnlock()
+	if db.closed {
+		return ErrClosed
+	}
 	if db.pg {
 		return db.writePG(fn)
 	}
-	defer func() {
-		if recover() != nil {
-			err = errors.New("store: closed")
-		}
-	}()
 	resp := make(chan error, 1)
 	db.wr <- wtask{fn: fn, resp: resp}
 	return <-resp
@@ -225,12 +231,20 @@ func (db *DB) writePG(fn func(*sql.Tx) error) (err error) {
 	return tx.Commit()
 }
 
+// Close waits for the writes already started, then closes the database. Closing
+// it again does nothing.
 func (db *DB) Close() error {
-	if !db.pg {
-		close(db.wr)
+	db.closing.Lock()
+	defer db.closing.Unlock()
+	if db.closed {
+		return nil
 	}
-	err := db.r.Close()
-	return err
+	db.closed = true
+	if db.pg {
+		return db.r.Close()
+	}
+	close(db.wr)
+	return errors.Join(<-db.wrClosed, db.r.Close())
 }
 
 // pgDDL translates the canonical (SQLite-syntax) schema below for Postgres.
