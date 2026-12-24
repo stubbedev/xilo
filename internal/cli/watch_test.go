@@ -19,6 +19,7 @@ func TestStorePath(t *testing.T) {
 	}{
 		{storeName("hello"), "/nix/store/" + storeName("hello"), true},
 		{storeName("hello.drv"), "", false},
+		{storeName("hello.drv.chroot"), "", false},
 		{storeName("hello-source"), "", false},
 		{"abc123-hello", "", false},
 		{"tmp-1916-188238956", "", false},

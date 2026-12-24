@@ -100,13 +100,16 @@ store.`,
 	return c
 }
 
-const lockSuffix = ".lock"
+const (
+	lockSuffix      = ".lock"
+	buildRootSuffix = ".drv.chroot" // where Nix sandboxes a running build
+)
 
 func storePath(storeDir, base string) (string, bool) {
 	if !narinfo.ValidStoreName(base) {
 		return "", false
 	}
-	if strings.HasSuffix(base, ".drv") || strings.HasSuffix(base, "-source") {
+	if strings.HasSuffix(base, ".drv") || strings.HasSuffix(base, buildRootSuffix) || strings.HasSuffix(base, "-source") {
 		return "", false
 	}
 	return storeDir + "/" + base, true
