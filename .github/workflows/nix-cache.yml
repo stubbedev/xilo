@@ -1,4 +1,6 @@
 name: Nix cache
+# release-cache.yml finds the run of a release by this name.
+run-name: Nix cache ${{ inputs.tag || github.ref_name }}
 
 on:
   push:
@@ -12,22 +14,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nix-cache-${{ inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   push:
-    name: ${{ matrix.systems }}
+    name: build on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            systems: x86_64-linux aarch64-darwin riscv64-linux x86_64-freebsd aarch64-freebsd
-          - runner: ubuntu-24.04-arm
-            systems: aarch64-linux
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - uses: ./
         with:
@@ -35,13 +38,17 @@ jobs:
           cache: ${{ vars.XILO_CACHE }}
           token: ${{ secrets.XILO_TOKEN }}
           push: "true"
-      - name: build
-        env:
-          SYSTEMS: ${{ matrix.systems }}
-        run: |
-          set -euo pipefail
-          installables=()
-          for system in $SYSTEMS; do
-            installables+=(".#packages.${system}.default" ".#packages.${system}.xilo-cli")
-          done
-          nix build --no-link -L "${installables[@]}"
+      - run: scripts/release-cache.sh build "$TAG"
+
+  # Without a token and into an empty store, so this passes only if a user gets
+  # every package without building anything.
+  verify:
+    needs: push
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - run: scripts/release-cache.sh verify "$TAG"

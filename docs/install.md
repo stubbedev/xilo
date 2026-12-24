@@ -43,23 +43,16 @@ Client-only machines can install `packages.xilo-cli`: the same CLI without
 nix profile install github:stubbedev/xilo#xilo-cli
 ```
 
-The `aarch64-darwin`, `riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd`
-packages are the same Go build cross-compiled on `x86_64-linux`. Tagged releases
-are in the [binary cache](#binary-cache); anything else needs an `x86_64-linux`
-builder, local or remote.
-
-On a Mac without one, use `packages.aarch64-darwin.xilo-native` or
-`xilo-cli-native`. They are built on the Mac itself and are not in the binary
-cache. The modules take either as their `package`:
-
-```sh
-nix profile install github:stubbedev/xilo#xilo-native
-```
+The `riscv64-linux`, `x86_64-freebsd` and `aarch64-freebsd` packages are the same
+Go build cross-compiled on `x86_64-linux`. Tagged releases are in the
+[binary cache](#binary-cache); anything else needs an `x86_64-linux` builder,
+local or remote.
 
 ### Binary cache
 
-Every release tag is built for every system above and pushed to a public xilo
-cache; the substituter and key are in the [README](../README.md#nix-binary-cache).
+Every release since v2.0.5 is built for every system above and pushed to a public
+xilo cache, v2.0.0 to v2.0.4 for `x86_64-linux`, `aarch64-linux` and
+`aarch64-darwin`; the substituter and key are in the [README](../README.md#nix-binary-cache).
 
 Module usage is documented under [NixOS module](configuration.md#nixos-module) and
 [home-manager module](configuration.md#home-manager-module).

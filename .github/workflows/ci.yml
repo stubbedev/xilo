@@ -385,11 +385,8 @@ jobs:
 
       - run: nix build .#default .#checks.x86_64-linux.module-secrets -L
 
-      - name: the native macOS packages need no Linux builder
-        run: |
-          for package in xilo-native xilo-cli-native; do
-            test "$(nix eval --raw ".#packages.aarch64-darwin.${package}.system")" = aarch64-darwin
-          done
+      - name: a Mac builds its own package
+        run: test "$(nix eval --raw .#packages.aarch64-darwin.default.system)" = aarch64-darwin
 
   ops:
     name: k6 operations conformance
