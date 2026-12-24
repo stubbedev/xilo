@@ -38,6 +38,15 @@ func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error
 	}
 	on.watching()
 
+	scanStore := func() error {
+		start := time.Now()
+		if err := lister.list(scan, on.valid); err != nil {
+			return err
+		}
+		on.through(start)
+		return nil
+	}
+
 	handleError := func(err error) error {
 		var dropped *fsd.DroppedErrorsError
 		if errors.Is(err, fsd.ErrOverflow) || errors.As(err, &dropped) {
@@ -50,7 +59,7 @@ func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return scanStore()
 		case err := <-w.Errors():
 			if err := handleError(err); err != nil {
 				return err
@@ -64,7 +73,7 @@ func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return nil
+				return scanStore()
 			case err := <-w.Errors():
 				if err := handleError(err); err != nil {
 					timer.Stop()
@@ -76,10 +85,8 @@ func watchStore(ctx context.Context, storeDir string, on storeEvents) (err error
 			}
 		}
 
-		start := time.Now()
-		if err := lister.list(scan, on.valid); err != nil {
+		if err := scanStore(); err != nil {
 			return err
 		}
-		on.through(start)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,5 +210,53 @@ func TestWatchStoreReportsThePathRealisedRightAfterReady(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWatchStoreReportsWhatWasRealisedWhenItIsStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event bool
+	}{
+		{"before its event was read", false},
+		{"while its event settles", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var got []string
+			ready := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- watchStore(ctx, dir, storeEvents{
+					valid:    func(p string) { got = append(got, p) },
+					watching: func() { close(ready) },
+					through:  func(time.Time) {},
+				})
+			}()
+			select {
+			case <-ready:
+			case <-time.After(5 * time.Second):
+				t.Fatal("watchStore never reported ready")
+			}
+			last := storeName("last")
+			realise(t, dir, last)
+			if tc.event {
+				time.Sleep(watchSettle / 4)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("watchStore returned %v after cancel, want nil", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("watchStore did not return after cancel")
+			}
+			if want := []string{filepath.Join(dir, last)}; !slices.Equal(got, want) {
+				t.Fatalf("reported %q before it returned, want %q", got, want)
+			}
+		})
 	}
 }
