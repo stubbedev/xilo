@@ -93,6 +93,7 @@ func serveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer srv.Close()
 			return srv.Run()
 		},
 	}

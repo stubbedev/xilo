@@ -28,7 +28,7 @@ func (s *Server) startFsck(ctx context.Context) {
 		return
 	}
 	log.Printf("fsck: background pass every %s (content=%t repair=%t)", interval, s.fsckPolicy.Content, s.fsckPolicy.Repair)
-	s.gcDone.Go(func() {
+	s.background.Go(func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		// Once at startup, like the sweeper: a box redeployed more often than

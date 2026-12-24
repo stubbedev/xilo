@@ -4,14 +4,16 @@ import (
 	"log"
 	"sync"
 	"time"
-
-	"github.com/stubbedev/xilo/internal/store"
 )
 
 const (
 	touchInterval = int64(time.Hour / time.Second)
 	touchFlush    = time.Second
 )
+
+type touchStore interface {
+	TouchPaths(cacheID int64, storeHashes []string, now, minAge int64) error
+}
 
 // touchKey holds the hash inline rather than as a string, so the maps of a busy
 // cache contain no pointers and the garbage collector never walks them.
@@ -27,25 +29,32 @@ type touchKey struct {
 // What was bumped is remembered in two generations of an hour each, so the log
 // holds the paths of the last two hours and not every path ever served.
 type touchLog struct {
-	db       *store.DB
+	db       touchStore
 	mu       sync.Mutex
 	started  int64
 	current  map[touchKey]int64
 	previous map[touchKey]int64
 	pending  map[int64][]string
+	timer    *time.Timer
+	closed   bool
+	timers   sync.WaitGroup
 	flushing sync.Mutex
 }
 
-func newTouchLog(db *store.DB) *touchLog {
+func newTouchLog(db touchStore) *touchLog {
 	return &touchLog{db: db, current: map[touchKey]int64{}, pending: map[int64][]string{}}
 }
 
 // touch records that a path was served at now. storeHash is a valid store hash.
+// A closed log records nothing: the store it writes to is going away.
 func (l *touchLog) touch(cacheID int64, storeHash string, now int64) {
 	key := touchKey{cacheID: cacheID}
 	copy(key.storeHash[:], storeHash)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
 	if age := now - l.started; age >= touchInterval {
 		l.previous = l.current
 		if age >= 2*touchInterval {
@@ -61,10 +70,19 @@ func (l *touchLog) touch(cacheID int64, storeHash string, now int64) {
 		return
 	}
 	l.current[key] = now
-	if len(l.pending) == 0 {
-		time.AfterFunc(touchFlush, l.flush)
-	}
 	l.pending[cacheID] = append(l.pending[cacheID], storeHash)
+	if l.timer == nil {
+		l.timers.Add(1)
+		l.timer = time.AfterFunc(touchFlush, l.flushArmed)
+	}
+}
+
+func (l *touchLog) flushArmed() {
+	defer l.timers.Done()
+	l.mu.Lock()
+	l.timer = nil
+	l.mu.Unlock()
+	l.flush()
 }
 
 // flush writes the pending bumps and returns once they, and those another flush
@@ -82,4 +100,18 @@ func (l *touchLog) flush() {
 			log.Printf("record pulls of cache %d: %v", cacheID, err)
 		}
 	}
+}
+
+// close stops the armed flush, waits out one already running and writes what
+// is pending. Nothing reaches the store after it returns.
+func (l *touchLog) close() {
+	l.mu.Lock()
+	l.closed = true
+	if l.timer != nil && l.timer.Stop() {
+		l.timers.Done()
+	}
+	l.timer = nil
+	l.mu.Unlock()
+	l.timers.Wait()
+	l.flush()
 }

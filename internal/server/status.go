@@ -52,7 +52,7 @@ type statusRing struct {
 const globalEveryTicks = 12
 
 func (s *Server) startStatusSampler(ctx context.Context) {
-	go func() {
+	s.background.Go(func() {
 		s.sampleStatus() // prime the ring and the cached GlobalStats right away
 		t := time.NewTicker(statusEvery)
 		defer t.Stop()
@@ -70,7 +70,7 @@ func (s *Server) startStatusSampler(ctx context.Context) {
 				s.persistCounters()
 			}
 		}
-	}()
+	})
 }
 
 func (s *Server) sampleStatus() {
@@ -122,11 +122,11 @@ func (s *Server) sampleStatus() {
 	r.minLat = max(r.minLat, p.LatMs)
 	r.minBps = max(r.minBps, p.NarBps)
 	if flush != nil {
-		go func() {
+		s.background.Go(func() {
 			if err := s.db.AddMetricMinute(*flush); err != nil {
 				log.Printf("status: persist metrics minute: %v", err)
 			}
-		}()
+		})
 	}
 }
 

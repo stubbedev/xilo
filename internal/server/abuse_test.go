@@ -503,7 +503,7 @@ func TestSweepsTakeTurnsAndDeletionsAskForOne(t *testing.T) {
 	}
 	s.sweepDelay = time.Millisecond
 	ctx, stop := context.WithCancel(t.Context())
-	defer func() { stop(); s.gcDone.Wait() }()
+	defer func() { stop(); s.background.Wait() }()
 	s.startGC(ctx)
 	for range 100 {
 		s.sweepSoon() // never blocks

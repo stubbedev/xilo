@@ -55,7 +55,7 @@ func realServer(t *testing.T) (*store.DB, *httptest.Server) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(func() { ts.Close(); db.Close() })
+	t.Cleanup(func() { ts.Close(); s.Close(); db.Close() })
 	return db, ts
 }
 

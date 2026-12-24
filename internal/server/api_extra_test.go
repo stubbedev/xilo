@@ -68,7 +68,7 @@ func newTestServerWith(t *testing.T, mut func(*config.Config), wrap func(storage
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(func() { ts.Close(); db.Close() })
+	t.Cleanup(func() { ts.Close(); s.Close(); db.Close() })
 	return s, db, ts
 }
 

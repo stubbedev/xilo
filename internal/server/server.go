@@ -64,11 +64,11 @@ type Server struct {
 	// lastSavedCounters is the JSON of the last persisted metrics snapshot;
 	// only the status-sampler goroutine touches it.
 	lastSavedCounters string
-	// gcDone tracks the sweeper goroutine so RunContext can wait for an
-	// in-flight sweep before returning: the caller closes the DB right after,
-	// and store.DB.Close() closes the writer channel, so a sweep still
-	// deleting rows would panic sending on it.
-	gcDone sync.WaitGroup
+	// background tracks the loops RunContext starts so it can wait them out
+	// before returning: the caller closes the DB right after, and
+	// store.DB.Close() closes the writer channel, so a loop still writing
+	// would send on it.
+	background sync.WaitGroup
 	// sweeping is held by the running sweep, sweepAsked by the next one.
 	sweeping   chan struct{}
 	sweepAsked chan struct{}
@@ -200,6 +200,14 @@ func (s *Server) registerRoutes(mux router) {
 	mux.HandleFunc("GET /", s.handleIndex)
 }
 
+// Close waits out the server's background work and writes what it still
+// holds. Call it once RunContext has returned and no handler runs any more,
+// and before the store is closed.
+func (s *Server) Close() {
+	s.background.Wait()
+	s.touches.close()
+}
+
 func (s *Server) Run() error {
 	return s.RunContext(context.Background())
 }
@@ -214,9 +222,8 @@ func (s *Server) RunContext(ctx context.Context) error {
 	// Cancel the loops on every return path, not just the signalled one, and
 	// let a sweep already running finish before the caller closes the DB.
 	ctx, stopBG := context.WithCancel(ctx)
-	defer func() { stopBG(); s.gcDone.Wait() }()
+	defer func() { stopBG(); s.background.Wait() }()
 	defer reqLog.flush()
-	defer s.touches.flush()
 	s.startGC(ctx)
 	s.startFsck(ctx)
 	s.startAuditPrune(ctx)
@@ -628,12 +635,9 @@ func (s *Server) startAuditPrune(ctx context.Context) {
 		return
 	}
 	log.Printf("audit: pruning entries older than %s every %s", ret, auditPruneEvery)
-	go func() {
+	s.background.Go(func() {
 		t := time.NewTicker(auditPruneEvery)
 		defer t.Stop()
-		// First pass on the first tick, never synchronously at startup:
-		// touching the DB before a tick would race a shutdown that closes it.
-		// (The sweeper does sweep at startup, but RunContext waits it out.)
 		for {
 			select {
 			case <-ctx.Done():
@@ -642,7 +646,7 @@ func (s *Server) startAuditPrune(ctx context.Context) {
 				s.pruneAudit(ctx, ret)
 			}
 		}
-	}()
+	})
 }
 
 // pruneAudit deletes expired activity rows in small paced batches, stopping

@@ -53,7 +53,7 @@ func newTestServer(t testing.TB, openBootstrap bool) (*Server, *store.DB, *httpt
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(func() { ts.Close(); db.Close() })
+	t.Cleanup(func() { ts.Close(); s.Close(); db.Close() })
 	return s, db, ts
 }
 

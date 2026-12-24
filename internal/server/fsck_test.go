@@ -72,7 +72,7 @@ func TestBackgroundFsckRunsOnItsSchedule(t *testing.T) {
 	sabotageBlob(t, s, chunkHash)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer func() { cancel(); s.gcDone.Wait() }()
+	defer func() { cancel(); s.background.Wait() }()
 	s.startFsck(ctx)
 
 	deadline := time.Now().Add(10 * time.Second)

@@ -302,7 +302,7 @@ func TestRunContextListenError(t *testing.T) {
 
 func TestStartGCDisabled(t *testing.T) {
 	s, _, _ := newTestServerCfg(t, nil) // no gc.interval → no-op
-	s.startGC(context.Background())
+	s.startGC(t.Context())
 }
 
 func TestStartGCSweepsOnTick(t *testing.T) {
@@ -427,7 +427,7 @@ func TestStartGCSweepsAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer func() { cancel(); s.gcDone.Wait() }()
+	defer func() { cancel(); s.background.Wait() }()
 	s.startGC(ctx)
 	deadline := time.Now().Add(3 * time.Second)
 	for {

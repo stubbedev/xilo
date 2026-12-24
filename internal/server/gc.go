@@ -46,7 +46,7 @@ func (s *Server) startGC(ctx context.Context) {
 	if interval > 0 {
 		log.Printf("gc: background sweep every %s (retention=%q grace=%q)", interval, s.cfg.GC.Retention, s.cfg.GC.Grace)
 	}
-	s.gcDone.Go(func() {
+	s.background.Go(func() {
 		if interval > 0 {
 			t := time.NewTicker(interval)
 			defer t.Stop()
