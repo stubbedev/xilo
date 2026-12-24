@@ -48,6 +48,14 @@ packages are the same Go build cross-compiled on `x86_64-linux`. Tagged releases
 are in the [binary cache](#binary-cache); anything else needs an `x86_64-linux`
 builder, local or remote.
 
+On a Mac without one, use `packages.aarch64-darwin.xilo-native` or
+`xilo-cli-native`. They are built on the Mac itself and are not in the binary
+cache. The modules take either as their `package`:
+
+```sh
+nix profile install github:stubbedev/xilo#xilo-native
+```
+
 ### Binary cache
 
 Every release tag is built for every system above and pushed to a public xilo

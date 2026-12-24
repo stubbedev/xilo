@@ -1,4 +1,5 @@
 {
+  inputs,
   lib,
   self,
   withSystem,
@@ -87,16 +88,18 @@ in {
     system,
     ...
   }: let
+    native = variants (client: mkXilo {inherit client goFor pkgs;});
+    cross = withSystem builder (args:
+      variants (client:
+        crossCompile goTargets.${system} (mkXilo {
+          inherit client;
+          inherit (args) goFor pkgs;
+        })));
+    hasPrebuiltGo = inputs.devtools.packages ? ${system};
     built =
       if goTargets ? ${system}
-      then
-        withSystem builder (args:
-          variants (client:
-            crossCompile goTargets.${system} (mkXilo {
-              inherit client;
-              inherit (args) goFor pkgs;
-            })))
-      else variants (client: mkXilo {inherit client goFor pkgs;});
+      then cross // lib.optionalAttrs hasPrebuiltGo (lib.mapAttrs' (name: lib.nameValuePair "${name}-native") native)
+      else native;
   in {
     packages = built // {default = built.xilo;};
   };
