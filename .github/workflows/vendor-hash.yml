@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   vendor-hash:
-    uses: stubbedev/lys-ci/.github/workflows/vendor-hash.yml@08b5ff4c8e770f0886507b5304dc43c13ee94487
+    uses: stubbedev/dependabot-fixes/.github/workflows/vendor-hash.yml@0279d7b9581375424ca4827de56777f77e5341bd
     with:
       recipe: sync-vendor-hash
     secrets:
